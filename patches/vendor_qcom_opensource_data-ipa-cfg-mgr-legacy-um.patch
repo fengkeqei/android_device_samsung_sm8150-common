@@ -1,5 +1,5 @@
 diff --git a/ipacm/Android.bp b/ipacm/Android.bp
-index e7ee6616..08568701 100644
+index e7ee661..0856870 100644
 --- a/ipacm/Android.bp
 +++ b/ipacm/Android.bp
 @@ -2,6 +2,23 @@
@@ -47,7 +47,7 @@ index e7ee6616..08568701 100644
  
      shared_libs: [
 diff --git a/ipanat/Android.bp b/ipanat/Android.bp
-index be922981..9477888a 100644
+index be92298..9477888 100644
 --- a/ipanat/Android.bp
 +++ b/ipanat/Android.bp
 @@ -3,6 +3,20 @@

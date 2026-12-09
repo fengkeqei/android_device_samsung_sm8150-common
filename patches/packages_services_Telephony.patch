@@ -1,0 +1,136 @@
+diff --git a/res/xml/telephony_injection.xml b/res/xml/telephony_injection.xml
+index 2af425c..ecc123d 100644
+--- a/res/xml/telephony_injection.xml
++++ b/res/xml/telephony_injection.xml
+@@ -21,13 +21,74 @@
+      "/system/framework/" should be the target directory.
+         e.g. "/system/framework/eg-telephony-common.jar"
+ -->
+-<injection package=""
+-           jar="">
++<!--
++    Avium beyond1q: Samsung RIL needs Samsung's own telephony classes.
++
++    libsec-ril.so reports registration state and signal strength in a layout
++    that AOSP's ServiceStateTracker does not understand. The visible symptom is
++    a self-contradictory state: regState(2)[REGISTERED] with voiceRte(0)[no
++    RAT], all six RATs (including the CDMA-only 1x/hdr/Td) claiming
++    "registered" simultaneously, and RSSI level 0x0000, which the framework
++    renders as OUT_OF_SERVICE. All six at once is physically impossible on a
++    GSM/LTE network, which is the tell that the parse is wrong and the modem is
++    fine. The stock ROM shows IN_SERVICE + rsrp=-77 on this same hardware, same
++    SIM, same modemst/EFS.
++
++    Samsung ships the fix as an RRO overlay (SemTelephony_RIL.apk) that replaces
++    this file, pointing at sem-telephony-common.jar. That overlay does not work
++    here: it was built for Android 12 and assigns the resource the id
++    0x7f010000, while A16's TeleService assigns xml/telephony_injection the id
++    0x7f140014. RRO matches by exact resource id, so the overlay installs and
++    reports STATE_ENABLED while replacing nothing.
++
++    So the mapping is written into the source instead of shipped as an overlay.
++    The jar itself is installed at /system/framework/sem-telephony-common.jar by
++    PRODUCT_COPY_FILES in device/samsung/sm8150-common/common.mk.
++-->
++<!-- v141: NitzStateMachine is deliberately NOT injected any more.
++
++     sem-telephony-common.jar is built against Android 11/12. Its
++     SemNitzStateMachineImpl implements
++
++         handleNitzReceived(Landroid/os/TimestampedValue;)V
++
++     while A16's NitzStateMachine interface declares
++
++         handleNitzReceived(@NonNull NitzSignal)
++
++     (the parameter type changed from TimestampedValue to NitzSignal). The
++     class therefore does not implement the interface method, and every NITZ
++     time-sync the modem sends == which it does as soon as LTE registers, so
++     within a minute of boot == throws
++
++         java.lang.AbstractMethodError: abstract method
++           "void ...NitzStateMachine.handleNitzReceived(...NitzSignal)"
++           on receiver ...nitz.SemNitzStateMachineImpl
++           at ServiceStateTracker.setTimeFromNITZString(ServiceStateTracker.java:3679)
++
++     inside com.android.phone. That process dies, restarts, and the whole
++     subscription layer is torn down with it: SubId=-1, no active
++     subscriptions, TelephonyManager.getRadioPowerState() reads a dead phone.
++     On screen that is 4636 showing "mobile radio power: off" plus blank
++     network/IMSI/signal fields and no dual-SIM entry, even though
++     telephony.registry still has IN_SERVICE/CMCC on the same device.
++
++     Injection works per component (TelephonyComponentFactory.inject(name)), so
++     dropping just this line makes makeNitzStateMachine() fall back to the AOSP
++     NitzStateMachineImpl while every other Samsung component stays injected.
++-->
++<injection package="com.android.internal.telephony.SemTelephonyComponentFactory"
++           jar="/system/framework/sem-telephony-common.jar">
+     <components>
+-        <!-- Components use injected component factory,
+-            e.g. com.android.internal.telephony.ServiceStateTracker
+-        -->
+-        <!--<component>com.example.componentA</component>-->
+-        <!--<component>com.example.componentB</component>-->
++        <component>com.android.internal.telephony.cdma.EriManager</component>
++        <component>com.android.internal.telephony.emergency.EmergencyNumberTracker</component>
++        <component>com.android.internal.telephony.imsphone.ImsExternalCallTracker</component>
++        <component>com.android.internal.telephony.imsphone.ImsPhoneCallTracker</component>
++        <component>com.android.internal.telephony.CarrierResolver</component>
++        <component>com.android.internal.telephony.DeviceStateMonitor</component>
++        <component>com.android.internal.telephony.GsmCdmaPhone</component>
++        <component>com.android.internal.telephony.GsmCdmaCallTracker</component>
++        <component>com.android.internal.telephony.PhoneSwitcher</component>
++        <component>com.android.internal.telephony.ServiceStateTracker</component>
+     </components>
+ </injection>
+diff --git a/src/com/android/phone/PhoneGlobals.java b/src/com/android/phone/PhoneGlobals.java
+index e9497f5..e7f28c6 100644
+--- a/src/com/android/phone/PhoneGlobals.java
++++ b/src/com/android/phone/PhoneGlobals.java
+@@ -36,6 +36,7 @@ import android.os.Handler;
+ import android.os.Message;
+ import android.os.PersistableBundle;
+ import android.os.SystemProperties;
++import android.os.UserHandle;
+ import android.preference.PreferenceManager;
+ import android.provider.Settings;
+ import android.sysprop.TelephonyProperties;
+@@ -478,6 +479,13 @@ public class PhoneGlobals extends ContextWrapper {
+     }
+ 
+     public void onCreate() {
++        // Avium beyond1q: ERROR level so it always reaches logcat. This method
++        // is where TelephonyComponentFactory.injectTheComponentFactory() runs
++        // (further down, inside the mCM == null block), and nothing showed up in
++        // logcat -- Rlog.d does not reach logd here, so "onCreate never ran" and
++        // "onCreate ran but injection failed silently" looked identical.
++        Log.e(LOG_TAG, "AVIUM onCreate: entered userId=" + UserHandle.myUserId()
++                + " mCM=" + (mCM != null));
+         if (VDBG) Log.v(LOG_TAG, "onCreate()...");
+ 
+         ContentResolver resolver = getContentResolver();
+diff --git a/src/com/android/phone/settings/RadioInfo.java b/src/com/android/phone/settings/RadioInfo.java
+index 4c820c3..92ad46e 100644
+--- a/src/com/android/phone/settings/RadioInfo.java
++++ b/src/com/android/phone/settings/RadioInfo.java
+@@ -1214,6 +1214,19 @@ public class RadioInfo extends CollapsingToolbarBaseActivity {
+ 
+         int signalAsu = signalStrength.getAsuLevel();
+ 
++        // beyond1q: getDbm()/getAsuLevel() only expose the legacy GSM values,
++        // which stay at Integer.MAX_VALUE / 99 on LTE-only networks even when
++        // the status bar has a valid level. Prefer the active cell's values.
++        java.util.List<android.telephony.CellSignalStrength> cellStrengths =
++                signalStrength.getCellSignalStrengths();
++        if (cellStrengths != null && !cellStrengths.isEmpty()) {
++            android.telephony.CellSignalStrength best = cellStrengths.get(0);
++            if (best != null && best.isValid()) {
++                signalDbm = best.getDbm();
++                signalAsu = best.getAsuLevel();
++            }
++        }
++
+         if (-1 == signalAsu) signalAsu = 0;
+ 
+         mDBm.setText(

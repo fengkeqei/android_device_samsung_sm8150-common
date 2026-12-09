@@ -1,0 +1,202 @@
+// TEE-backed keymaster 4.0 HAL for beyond1q.
+//
+// A16's keystore2 has two keymint devices:
+//   * the AIDL KeyMint service (software, uwu.keymint-default, disabled)
+//   * the HIDL Keymaster 4.0 compat path, which keystore2 uses as
+//     TRUSTED_ENVIRONMENT. Without it keystore2 blocks in createMintDevice,
+//     never publishes android.security.authorization, gatekeeperd cannot issue
+//     auth tokens ("Unable to communicate with Keystore") and every lock screen
+//     PIN is rejected.
+//
+// The stock service binary loads the TEE libraries by their original sonames
+// from /vendor/lib64. The vendor namespace is isolated, so its linker does not
+// search subdirectories: everything below is installed flat.
+//
+// AOSP's software KeyMint stack ships clashing sonames (libkeymaster4,
+// libkeymaster_messages, libkeymaster4support, libkeymaster4_1support). Those
+// AOSP copies are installed under a ".aosp" stem instead -- see
+// system/keymaster/Android.bp and hardware/interfaces/keymaster/*/support.
+//
+// The five libraries that stock also ships from proprietary/vendor/lib64
+// (libkeymaster_helper, libskeymaster4device, libkeymasterdeviceutils,
+// libkeymasterutils, libqtikeymaster4) are patched in place there and installed
+// by their existing stock modules; only the modules below are added here.
+//
+// libkeymaster_portable and libpuresoftkeymasterdevice deliberately stay AOSP:
+// the device-validated set loads the AOSP versions of both.
+//
+// These payloads used to be written into vendor.img by
+// inject_vendor_tee_fixes.sh (post-build debugfs surgery). Declaring them as
+// Soong modules means a plain `m vendorimage` produces a bootable, unlockable
+// image with no post-processing step.
+
+cc_prebuilt_library_shared {
+    name: "libtee_km_keymaster4",
+    stem: "libkeymaster4",
+    owner: "samsung",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["lib64/libkeymaster4.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+    soc_specific: true,
+}
+
+cc_prebuilt_library_shared {
+    name: "libtee_km_keymaster4support",
+    stem: "libkeymaster4support",
+    owner: "samsung",
+    strip: {
+        none: true,
+    },
+    // DT_NEEDED android.hardware.keymaster@4.1.so. Declaring it here pulls the
+    // AOSP hidl_interface module's 64-bit vendor variant into the build graph
+    // (a prebuilt otherwise creates no compile-time edge, so Soong never built
+    // or installed vendor/lib64/android.hardware.keymaster@4.1.so).
+    shared_libs: ["android.hardware.keymaster@4.1"],
+    target: {
+        android_arm64: {
+            srcs: ["lib64/libkeymaster4support.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+    soc_specific: true,
+}
+
+cc_prebuilt_library_shared {
+    name: "libtee_km_keymaster4_1support",
+    stem: "libkeymaster4_1support",
+    owner: "samsung",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["lib64/libkeymaster4_1support.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+    soc_specific: true,
+}
+
+// libkeymaster4support links android.hardware.keymaster@4.1.so by soname.
+// That interface library is provided by the AOSP hidl_interface module
+// (hardware/interfaces/keymaster/4.1), which vendor_native_fixes.mk adds to
+// PRODUCT_PACKAGES so its vendor variant lands in /vendor/lib64. Do not add a
+// prebuilt copy here: both would install the same path and kati fails.
+
+// Anchor that pulls the 64-bit vendor variant of
+// android.hardware.keymaster@4.1 into the build graph. The stock TEE
+// libkeymaster4support.so DT_NEEDs that interface library; a prebuilt gives
+// Soong no compile-time edge, so without this anchor only the 32-bit
+// vendor/lib copy is built (the 64-bit TEE service needs vendor/lib64).
+cc_library_shared {
+    name: "libtee_km_keymaster41_anchor",
+    srcs: ["keymaster41_anchor.cpp"],
+    vendor: true,
+    compile_multilib: "64",
+    shared_libs: ["android.hardware.keymaster@4.1"],
+    cflags: ["-Wall", "-Werror"],
+}
+
+// The device-validated libkeymaster_messages is the Samsung build under the
+// original soname: the stock service and AOSP consumers link that name, and
+// the AOSP copy is installed as ".aosp" (system/keymaster/Android.bp).
+cc_prebuilt_library_shared {
+    name: "libtee_km_keymaster_messages",
+    stem: "libkeymaster_messages",
+    owner: "samsung",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["lib64/libkeymaster_messages.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+    soc_specific: true,
+}
+
+// The TEE side of the stack loads its own messages / portable /
+// puresoftkeymasterdevice copies by the "libtee_" sonames (those are the
+// DT_NEEDED entries of the device-validated libkeymaster4). All three must be
+// installed flat next to it.
+cc_prebuilt_library_shared {
+    name: "libtee_km_tee_libkeymaster_messages",
+    stem: "libtee_libkeymaster_messages",
+    owner: "samsung",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["lib64/libtee_libkeymaster_messages.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+    soc_specific: true,
+}
+
+cc_prebuilt_library_shared {
+    name: "libtee_km_tee_libkeymaster_portable",
+    stem: "libtee_libkeymaster_portable",
+    owner: "samsung",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["lib64/libtee_libkeymaster_portable.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+    soc_specific: true,
+}
+
+cc_prebuilt_library_shared {
+    name: "libtee_km_tee_libpuresoftkeymasterdevice",
+    stem: "libtee_libpuresoftkeymasterdevice",
+    owner: "samsung",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["lib64/libtee_libpuresoftkeymasterdevice.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+    soc_specific: true,
+}
+
+// TEE TA access shim: libcr_km talks to the km TA through /firmware/image.
+// libkeymaster4 loads it by soname from /vendor/lib64, and the stock service
+// binary links it too.
+cc_prebuilt_library_shared {
+    name: "libtee_cr_km",
+    stem: "libcr_km",
+    owner: "samsung",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["lib64/libcr_km.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+    soc_specific: true,
+}

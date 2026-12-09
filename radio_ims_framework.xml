@@ -1,0 +1,13 @@
+<manifest version="1.0" type="framework">
+    <!-- Uwu beyond1q: the system-domain radio compat bridge publishes an
+         AIDL IRadioIms slice on top of Samsung's HIDL 1.4 rild. Without the
+         declaration ImsPhoneCallTracker rejects startImsTraffic (IMS HAL <
+         2.0), the vendor ImsStack times out in QosReserveFailed and every
+         outgoing VoLTE call fails with ImsReasonInfo 145
+         (CODE_LOCAL_CALL_RESOURCE_RESERVATION_FAILED). -->
+    <hal format="aidl">
+        <name>android.hardware.radio.ims</name>
+        <fqname>IRadioIms/slot1</fqname>
+        <fqname>IRadioIms/slot2</fqname>
+    </hal>
+</manifest>

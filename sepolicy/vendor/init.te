@@ -22,3 +22,25 @@ allow init self:netlink_socket read;
 allow init self:qipcrtr_socket { create getattr setopt };
 allow init self:netlink_socket { create bind write read };
 allow init sysfs_lcd_writable:file open;
+
+# Round-72 72-4: stock Samsung init .rc files chown/chmod several sysfs and
+# proc nodes from the init domain.  These setattr checks were hidden by the
+# global permissive boot; grant them explicitly so the early init scripts keep
+# working after the enforcing switch.
+allow init {
+    sysfs
+    sysfs_input
+    sysfs_sec_touchscreen
+    sysfs_touchscreen_writable
+    sysfs_camera_writable
+    sysfs_sensors
+    vendor_sysfs_kgsl
+    vendor_sysfs_gpu_max_clock
+    vendor_sysfs_battery_supply
+    vendor_sysfs_scsi_host
+}:file setattr;
+allow init {
+    sysfs
+    vendor_sysfs_gpu_max_clock
+}:lnk_file setattr;
+allow init proc:file setattr;

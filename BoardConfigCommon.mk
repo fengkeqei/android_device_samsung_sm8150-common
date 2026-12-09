@@ -105,7 +105,7 @@ BOARD_MKBOOTIMG_ARGS += --kernel_offset $(BOARD_KERNEL_OFFSET)
 BOARD_MKBOOTIMG_ARGS += --ramdisk_offset $(BOARD_RAMDISK_OFFSET)
 BOARD_MKBOOTIMG_ARGS += --second_offset $(BOARD_SECOND_OFFSET)
 BOARD_MKBOOTIMG_ARGS += --tags_offset $(BOARD_TAGS_OFFSET)
-BOARD_KERNEL_CMDLINE := console=null androidboot.hardware=qcom androidboot.console=ttyMSM0 androidboot.memcg=1 lpm_levels.sleep_disabled=1 video=vfb:640x400,bpp=32,memsize=3072000 msm_rtb.filter=0x237 service_locator.enable=1 swiotlb=2048 androidboot.usbcontroller=a600000.dwc3 firmware_class.path=/vendor/firmware_mnt/image loop.max_part=7 sec_log=0x200000@0xC1600000 sec_dbg=0x1FF000@0xC1400000 sec_dbg_ex_info=0x1000@0xC15FF000 sec_debug.enable=0 sec_debug.enable_user=0 androidboot.selinux=permissive
+BOARD_KERNEL_CMDLINE := console=null androidboot.hardware=qcom androidboot.console=ttyMSM0 androidboot.memcg=1 lpm_levels.sleep_disabled=1 video=vfb:640x400,bpp=32,memsize=3072000 msm_rtb.filter=0x237 service_locator.enable=1 swiotlb=2048 androidboot.usbcontroller=a600000.dwc3 firmware_class.path=/vendor/firmware_mnt/image loop.max_part=7 sec_log=0x200000@0xC1600000 sec_dbg=0x1FF000@0xC1400000 sec_dbg_ex_info=0x1000@0xC15FF000 sec_debug.enable=0 sec_debug.enable_user=0
 
 # Partitions (from stock layout, non-dynamic; measured on device)
 BOARD_BOOTIMAGE_PARTITION_SIZE := 67108864
@@ -242,8 +242,21 @@ BOARD_WPA_SUPPLICANT_PRIVATE_LIB := lib_driver_cmd_$(BOARD_WLAN_DEVICE)
 WIFI_DRIVER_DEFAULT := bcmdhd
 WPA_SUPPLICANT_VERSION := VER_0_8_X
 
+# BCM4375 is 802.11ax-capable on both STA and AP (stock OneUI serves a Wi-Fi 6
+# SoftAP from the same firmware). external/wpa_supplicant_8/board_config_
+# wpa_supplicant.mk gates hostapd's -DCONFIG_IEEE80211AX on this flag. Without
+# it the framework requests AX (SoftApCapability bit 4, SoftApConfiguration
+# Ieee80211axEnabled=true) but the generated hostapd_wlan0.conf has no
+# ieee80211ax=1 and the AP comes up as 11n (SoftApInfo wifiStandard=4).
+WIFI_FEATURE_HOSTAPD_11AX := true
+
 # v132fix: vendor wpa_supplicant must install its AIDL ISupplicant service rc.
 # Without this the flag-guarded LOCAL_INIT_RC block in
 # external/wpa_supplicant_8/wpa_supplicant/Android.mk never fires -> no
 # supplicant service -> WiFi UI toggle does nothing.
 WIFI_HIDL_UNIFIED_SUPPLICANT_SERVICE_RC_ENTRY := true
+
+# init_boot：PRODUCT_BUILD_INIT_BOOT_IMAGE=true 时承接 first-stage ramdisk；
+# 设备无 init_boot 分区，镜像不刷机，尺寸随意给 64MiB 仅为通过 assert。
+BOARD_INIT_BOOT_IMAGE_PARTITION_SIZE := 67108864
+BOARD_INIT_BOOT_HEADER_VERSION := 4

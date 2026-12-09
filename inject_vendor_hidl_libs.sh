@@ -98,201 +98,66 @@ resolve_and_install() {
 # unresolved DT_NEEDED per binary, so each one hides the next: fixing health@2.1
 # exposed health@2.0, and so on. This list is the union over all 19 services
 # that failed with "CANNOT LINK EXECUTABLE" plus the libs those then need.
+# beyond1q: this list used to hold all 194 libraries the Samsung vendor HALs
+# link. 164 of them are now built and installed by Soong: the stub module
+# beyond1q_vendor_hidl_deps in device/samsung/sm8150-common/Android.bp lists
+# them as shared_libs, which makes Soong emit their vendor variants into
+# /vendor/lib64 with the correct SELinux labels (hidl_interface defaults to
+# Vendor_available = true, but only builds the vendor variant when a vendor
+# module depends on it).
+#
+# What is left here are the 30 libraries that have no Soong module at all --
+# Samsung's closed display/gralloc/gps/location blobs plus a few stock support
+# libs. They can only come from device/samsung/sm8150-common/vendor_libs.
+# NOTE: keep this a plain word list -- the loop below reads it with `for lib in
+# $LIBS`, so a "#" comment inside the quotes would be treated as a library name.
+#
+# libstagefright_bufferqueue_helper.so / libhidlmemory.so were added for VoLTE:
+# without them samsung.software.media.c2@1.0-service and the media converter HAL
+# fail at link time, the Codec2 component store never registers, and
+# MediaCodecList::getRemoteInstance() then blocks forever inside whichever
+# process enumerates codecs. libimsmedia's AudioManager::RequestHandler is such
+# a process -- it stops draining AUDIO_REQUEST_EVENT, so ImsMedia returns no
+# openSession/modifySession response, ImsStack times out and tears the call down
+# with CODE_MEDIA_INIT_FAILED (401). Only the proprietary copies exist (the
+# AOSP system variant NEEDs libgui.so), and neither is in the blob makefile.
+
+
 LIBS="
-android.hardware.health@2.1.so
-android.hardware.health@2.0.so
-android.hardware.health@1.0.so
-android.hardware.usb@1.0.so
-android.hardware.usb@1.1.so
-android.hardware.usb@1.2.so
-android.hardware.usb@1.3.so
-android.hardware.neuralnetworks@1.0.so
-android.hardware.neuralnetworks@1.1.so
-android.hardware.neuralnetworks@1.2.so
-android.hardware.neuralnetworks@1.3.so
-android.hardware.drm@1.0.so
-android.hardware.drm@1.1.so
-android.hardware.drm@1.2.so
-android.hardware.drm@1.3.so
-android.hardware.gnss@1.0.so
-android.hardware.gnss@1.1.so
-android.hardware.gnss@2.0.so
-android.hardware.gnss@2.1.so
-android.hardware.camera.common@1.0.so
-android.hardware.camera.device@1.0.so
-android.hardware.camera.device@3.2.so
-android.hardware.camera.device@3.3.so
-android.hardware.camera.device@3.4.so
-android.hardware.camera.device@3.5.so
-android.hardware.camera.device@3.6.so
-android.hardware.camera.provider@2.4.so
-android.hardware.camera.provider@2.5.so
-android.hardware.camera.provider@2.6.so
-android.frameworks.cameraservice.service@2.0.so
-android.frameworks.cameraservice.service@2.1.so
-android.hardware.thermal@1.0.so
-android.hardware.thermal@2.0.so
-android.hardware.wifi@1.0.so
-android.hardware.wifi@1.1.so
-android.hardware.wifi@1.2.so
-android.hardware.wifi@1.3.so
-android.hardware.wifi@1.4.so
-android.hidl.allocator@1.0.so
-android.hidl.memory@1.0.so
-android.hidl.memory.token@1.0.so
-android.hidl.token@1.0.so
-android.hidl.token@1.0-utils.so
-libhidlmemory.so
-libcamera_metadata.so
-android.hardware.audio.common@4.0.so
-android.hardware.security.secureclock-V1-ndk.so
-libprocessgroup.so
-libjson.so
-libwifi-hal.so
-libwifi-system-iface.so
-libgps.utils.so
-libqti_vndfwk_detect.so
-libvndksupport.so
-libwvhidl.so
-librmnetctl.so
-libqti-perfd-client.so
-vendor.qti.hardware.perf@2.0.so
-vendor.qti.hardware.perf@2.1.so
-vendor.qti.hardware.perf@2.2.so
-android.hardware.bluetooth@1.0.so
-libcodec2_hidl@1.0.so
-libcodec2_soft_common.so
-libcodec2.so
-libcodec2_vndk.so
-libsfplugin_ccodec_utils.so
-android.hardware.graphics.bufferqueue@1.0.so
-android.hardware.graphics.bufferqueue@2.0.so
-android.hardware.media@1.0.so
-android.hardware.media.bufferpool@2.0.so
-android.hardware.media.c2@1.0.so
-android.hardware.media.omx@1.0.so
-libstagefright_bufferpool@2.0.1.so
-libstagefright_bufferqueue_helper.so
-android.frameworks.sensorservice@1.0.so
-android.hardware.sensors@1.0.so
-libdrm.so
-libgralloc.qti.so
-liblocation_api.so
-libloc_core.so
+android.hardware.memtrack@1.0-impl.so
 libOmxCore.so
 libOpenCL.so
+libcld80211.so
+libdisplaycolor.so
+libdisplayconfig.qti.so
+libdisplaydebug.so
+libdrm.so
+libdrmutils.so
+libgps.utils.so
+libgpu_tonemapper.so
+libgralloc.qti.so
+libgralloccore.so
+libgrallocutils.so
+libjson.so
+libjsoncpp.so
+libloc_core.so
+liblocation_api.so
+libpasn.so
+libplatformconfig.so
 libqdMetaData.so
 libqdutils.so
-libsensorndkbridge.so
-libstagefright_flacdec.so
+libqservice.so
+librmnetctl.so
+libsdmcore.so
+libsdmutils.so
+libstagefright_bufferqueue_helper.so
+libhidlmemory.so
+android.hidl.token@1.0.so
+android.hidl.token@1.0-utils.so
 libsynaFpSensorTestNwd.so
 libtinyxml.so
 libxml.so
-vendor.qti.hardware.bluetooth_audio@2.0.so
-vendor.qti.hardware.display.mapper@4.0.so
-vendor.qti.hardware.display.mapperextensions@1.0.so
-vendor.qti.hardware.display.mapperextensions@1.1.so
-vendor.qti.hardware.display.mapper@2.0.so
-libplatformconfig.so
-libdisplayconfig.qti.so
-libqservice.so
-libdisplaydebug.so
-libsdmutils.so
-libsdmcore.so
-libgrallocutils.so
-libgralloccore.so
-libgpu_tonemapper.so
-libavservices_minijail.so
-libjsoncpp.so
-android.hardware.gnss.measurement_corrections@1.0.so
-android.system.keystore2-V1-ndk.so
-android.hardware.radio@1.5.so
-android.hardware.radio@1.6.so
-android.hardware.camera.provider@2.5.so
-android.hardware.camera.provider@2.6.so
-android.frameworks.sensorservice@1.0.so
-vendor.display.config@1.4.so
-vendor.display.config@1.5.so
-vendor.display.config@1.6.so
-vendor.display.config@1.7.so
-vendor.display.config@1.8.so
-vendor.display.config@1.9.so
-vendor.display.config@1.10.so
-vendor.display.config@1.11.so
-libsdedrm.so
-android.hardware.memtrack@1.0.so
-android.hardware.memtrack@1.0-impl.so
 memtrack.msmnile.so
-libdrmutils.so
-libdisplaycolor.so
-libsdmextension.so
-android.hardware.graphics.composer@2.2.so
-android.hardware.graphics.composer@2.3.so
-android.hardware.graphics.composer@2.4.so
-libhwc2onfbadapter.so
-android.hardware.graphics.composer@2.1-resources.so
-android.hardware.radio.deprecated@1.0.so
-android.hardware.radio@1.4.so
-vendor.samsung.hardware.radio@2.2.so
-android.hardware.sensors@2.0-ScopedWakelock.so
-libstagefright_softomx.so
-vendor.nxp.nxpnfc@1.0.so
-android.hardware.automotive.vehicle@2.0.so
-android.hardware.radio@1.2.so
-android.hardware.radio@1.3.so
-vendor.display.config@2.0.so
-android.hardware.radio.config@1.0.so
-android.hardware.radio.config@1.1.so
-android.hardware.radio.config@1.2.so
-vendor.samsung.hardware.radio@2.0.so
-vendor.samsung.hardware.radio@2.1.so
-vendor.qti.hardware.display.mapper@3.0.so
-vendor.qti.hardware.display.mapper@1.1.so
-android.hardware.biometrics.fingerprint@2.1.so
-camera.device@1.0-impl.so
-camera.device@3.2-impl.so
-camera.device@3.3-impl.so
-camera.device@3.4-impl.so
-camera.device@3.5-impl.so
-libcld80211.so
-libpasn.so
-vendor.qti.hardware.camera.device@1.0.so
-vendor.qti.hardware.display.mapper@1.0.so
-libkeystore-engine-wifi-hidl.so
-android.hardware.wifi.hostapd@1.0.so
-android.hardware.wifi.hostapd@1.1.so
-android.hardware.wifi.hostapd@1.2.so
-android.hardware.wifi.supplicant@1.0.so
-libsync.so
-libwvhidl.so
-libdisplayqos.so
-libgrallocusage.so
-vendor.qti.hardware.display.allocator@4.0.so
-vendor.qti.hardware.display.allocator@3.0.so
-android.hardware.vibrator@1.0.so
-android.hardware.vibrator@1.1.so
-android.hardware.vibrator@1.2.so
-android.hardware.vibrator@1.3.so
-android.hardware.drm@1.0.so
-android.hardware.drm@1.1.so
-android.hardware.drm@1.2.so
-android.hardware.drm@1.3.so
-android.hardware.camera.common@1.0.so
-android.hardware.camera.device@1.0.so
-android.hardware.camera.device@3.2.so
-android.hardware.camera.device@3.3.so
-android.hardware.camera.device@3.4.so
-android.hardware.camera.device@3.5.so
-android.hardware.camera.device@3.6.so
-android.hardware.camera.provider@2.4.so
-android.hidl.allocator@1.0.so
-libcamera_metadata.so
-android.system.net.netd@1.1.so
-libandroid_net.so
-android.hardware.power-V1-ndk_platform.so
-vendor.samsung.hardware.snap@1.2-impl.so
-android.hardware.tetheroffload.config@1.0.so
-android.hardware.tetheroffload.control@1.0.so
 "
 
 echo "injecting vendor HAL interface libraries into $IMG:"
@@ -346,6 +211,17 @@ skip_v() {
         libselinux.so \
         libsync.so \
         libvndksupport.so \
+        libkeymaster4.so \
+        libkeymaster4support.so \
+        libkeymaster4_1support.so \
+        libkeymaster_messages.so \
+        libkeymaster_portable.so \
+        libpuresoftkeymasterdevice.so \
+        libkeymaster_helper.so \
+        libskeymaster4device.so \
+        libkeymasterdeviceutils.so \
+        libkeymasterutils.so \
+        libqtikeymaster4.so \
 ; do
         [ "$needle" = "$p" ] && return 0
     done
@@ -385,43 +261,41 @@ libGLESv3.so
 STOCKV=device/samsung/sm8150-common/vendor_libs
 STOCKP=vendor/samsung/sm8150-common/proprietary/vendor
 
-# Idempotency: an earlier run of this script (before the skip list was fixed)
-# injected the stock EGL family into the image. Remove them so re-running the
-# script converges to the correct state instead of preserving the mistake.
-# linkerconfig aborts with "duplicate: libEGL.so is provided by default and
-# system in [vendor]" when the stock copies are present, and that abort makes
-# init fall back to a stub ld.config.txt with only /system/lib64 in the search
-# path (keystore2/qseecomd then fail with "libandroidicu.so not found").
-# The full set is derived from linker.config.json provideLibs (65 libs, incl.
-# LLNDK_MOVED_TO_APEX_LIBRARIES) intersected with vendor_libs: every one of
-# these makes linkerconfig abort with
-#   "duplicate: <lib> is provided by default and system in [vendor]"
-# and that abort is what makes init fall back to a stub ld.config.txt.
+# Guard: the eight libs that the system namespace also provides must not be in
+# /vendor. They used to be installed by vendor_native_fixes.mk and deleted
+# again here; the source list was fixed on 2026-11-30, so this is now only a
+# regression check. If any of them reappears, linkerconfig aborts with
+#   duplicate: <lib> is provided by default and system in [vendor]
+# and init falls back to a stub ld.config.txt, which kills keystore2/qseecomd
+# with "libandroidicu.so not found" and hangs the device on the boot logo.
+LINKER_DUP_LIBS="libEGL.so libGLESv2.so libGLESv3.so libandroid_net.so
+libapexsupport.so libbinder_ndk.so liblog.so libnativewindow.so libselinux.so
+libsync.so libvndksupport.so"
 for d in lib64 lib; do
-    for lib in \
-        libEGL.so libGLESv2.so libGLESv3.so libandroid_net.so libapexsupport.so  \
-        libbinder_ndk.so liblog.so libnativewindow.so libselinux.so libsync.so  \
-        libvndksupport.so ; do
-        debugfs -w -R "rm /$d/$lib" "$TMP/vendor.raw" >/dev/null 2>&1 || true
+    for lib in $LINKER_DUP_LIBS; do
+        if debugfs -R "stat /$d/$lib" "$TMP/vendor.raw" 2>/dev/null | grep -q "Inode:"; then
+            echo "  ! /$d/$lib is still in the vendor image (would abort linkerconfig)" >&2
+            debugfs -w -R "rm /$d/$lib" "$TMP/vendor.raw" >/dev/null 2>&1 || true
+        fi
     done
 done
 
-# Removing those libs is not enough: /vendor/etc/linker.config.pb was generated
-# by fsgen while the libs were still present, so it still advertises them as
-# "provided by vendor". linkerconfig then aborts with
-#   duplicate: libandroid_net.so is provided by default and system in [vendor]
-# even though the files are gone. Regenerate the pb with only the libs that
-# genuinely stay vendor-only (liboemcrypto, from
-# hardware/qcom-caf/common/linker.config.json).
+# /vendor/etc/linker.config.pb is generated by soong from the filesystem scan
+# plus hardware/qcom-caf/common/linker.config.json (provideLibs =
+# liboemcrypto.so only). With the duplicate libs gone from the install list the
+# generated pb is already correct; this only repairs an image built before that
+# fix, where the pb still advertised the removed libs as vendor-provided.
 LCV=/etc/linker.config.pb
 if [ -f "$CONV_LINKER_CONFIG" ]; then
     printf '{\n  "provideLibs": [\n    "liboemcrypto.so"\n  ]\n}\n' > "$TMP/lc.json"
     if "$CONV_LINKER_CONFIG" proto -s "$TMP/lc.json" -o "$TMP/lc.pb" 2>/dev/null; then
-        debugfs -w -R "rm $LCV" "$TMP/vendor.raw" >/dev/null 2>&1 || true
-        debugfs -w -R "write $TMP/lc.pb $LCV" "$TMP/vendor.raw" >/dev/null 2>&1 || true
-        debugfs -w -R "sif $LCV mode 0100644" "$TMP/vendor.raw" >/dev/null 2>&1 || true
-        set_selinux_label "$LCV" "u:object_r:vendor_configs_file:s0"
-        echo "  ~ $LCV regenerated (provideLibs = liboemcrypto only)"
+        if ! cmp -s "$TMP/lc.pb" <(debugfs -R "cat $LCV" "$TMP/vendor.raw" 2>/dev/null); then
+            debugfs -w -R "rm $LCV" "$TMP/vendor.raw" >/dev/null 2>&1 || true
+            debugfs -w -R "write $TMP/lc.pb $LCV" "$TMP/vendor.raw" >/dev/null 2>&1 || true
+            debugfs -w -R "sif $LCV mode 0100644" "$TMP/vendor.raw" >/dev/null 2>&1 || true
+            set_selinux_label "$LCV" "u:object_r:vendor_configs_file:s0"
+            echo "  ~ $LCV repaired (provideLibs = liboemcrypto only)"
+        fi
     else
         echo "  ! conv_linker_config failed" >&2
     fi

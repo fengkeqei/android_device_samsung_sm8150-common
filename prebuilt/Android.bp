@@ -1,0 +1,23 @@
+// beyond1q: libsec-ril patched for the OSS AIDL radio HAL
+// (hardware/samsung/aidl/radio). The stock libsec-ril.so has:
+//   SONAME  libril_sem.so  -> renamed libsec-ril-impl.so
+//   NEEDED  libril_sem.so  -> libril-samsung.so (our stub glue that replaces
+//                             libril_sem/rild and drops the OEM SehBridge
+//                             dependency).
+// The QMI/QCRIL deps the blob imports stay satisfied by its own DT_NEEDED
+// libraries shipped in /vendor/lib64. Produced with:
+//   patchelf --set-soname libsec-ril-impl.so \
+//            --replace-needed libril_sem.so libril-samsung.so libsec-ril-impl.so
+cc_prebuilt_library_shared {
+    name: "libsec-ril-impl",
+    owner: "samsung",
+    strip: { none: true },
+    target: {
+        android_arm64: {
+            srcs: ["libsec-ril-impl.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+    vendor: true,
+}

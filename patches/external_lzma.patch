@@ -1,0 +1,32 @@
+diff --git a/Android.bp b/Android.bp
+index 828650c..510d4ae 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -108,3 +108,27 @@ cc_library {
+     ],
+     min_sdk_version: "apex_inherit",
+ }
++
++// beyond1q: stock vendor blob (ABI required by the prebuilt Samsung camera HAL).
++cc_prebuilt_library_shared {
++    name: "liblzma",
++    prefer: true,
++    min_sdk_version: "apex_inherit",
++    apex_available: ["//apex_available:platform", "com.android.art", "com.android.art.debug", "com.android.runtime"],
++    vendor_available: true,
++    double_loadable: true,
++    export_include_dirs: ["C"],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_liblzma/arm64/liblzma.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_liblzma/arm/liblzma.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}

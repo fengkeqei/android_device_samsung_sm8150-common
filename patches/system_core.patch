@@ -1,5 +1,27 @@
+diff --git a/rootdir/create_root_structure.mk b/rootdir/create_root_structure.mk
+index 14b0fd1..514179a 100644
+--- a/rootdir/create_root_structure.mk
++++ b/rootdir/create_root_structure.mk
+@@ -33,7 +33,8 @@ LOCAL_POST_INSTALL_CMD := mkdir -p $(addprefix $(TARGET_ROOT_OUT)/, \
+     ln -sf /system/etc $(TARGET_ROOT_OUT)/etc; \
+     ln -sfn /sys/kernel/debug $(TARGET_ROOT_OUT)/d; \
+     ln -sf /storage/self/primary $(TARGET_ROOT_OUT)/sdcard; \
+-    ln -sf /product/etc/security/adb_keys $(TARGET_ROOT_OUT)/adb_keys
++    ln -sf /product/etc/security/adb_keys $(TARGET_ROOT_OUT)/adb_keys; \
++    ln -sfn /vendor/firmware_mnt $(TARGET_ROOT_OUT)/firmware
+ 
+ # Currently it is being used for sdv product only, it doese not have the /data/user_de directory,
+ # more context in b/319227059.
+@@ -50,6 +51,7 @@ ALL_ROOTDIR_SYMLINKS := \
+   $(TARGET_ROOT_OUT)/d \
+   $(TARGET_ROOT_OUT)/sdcard \
+   $(TARGET_ROOT_OUT)/adb_keys \
++  $(TARGET_ROOT_OUT)/firmware \
+ 
+ ifdef BOARD_USES_VENDORIMAGE
+   LOCAL_POST_INSTALL_CMD += ; mkdir -p $(TARGET_ROOT_OUT)/vendor
 diff --git a/rootdir/init.rc b/rootdir/init.rc
-index 92dcdd013..d9bceb03f 100644
+index 92dcdd0..d9bceb0 100644
 --- a/rootdir/init.rc
 +++ b/rootdir/init.rc
 @@ -835,6 +835,11 @@ on post-fs-data

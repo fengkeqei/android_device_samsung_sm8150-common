@@ -1,0 +1,11 @@
+# Samsung wpa_supplicant port (Round 80).
+#
+# No SELinux allow rules are needed: the stock blob keeps its
+# hal_wifi_supplicant_default_exec label, so init performs the normal HAL
+# domain transition, and libskdup_shim.so is injected via the per-service
+# setenv in android.hardware.wifi.supplicant_hidl.rc rather than by exec'ing a
+# wrapper from inside the HAL domain.
+#
+# This file is intentionally kept (with no rules) so that the
+# device/samsung/sm8150-common/sepolicy/vendor/*.te glob does not change and
+# the build does not have to re-run the full Soong glob pass.

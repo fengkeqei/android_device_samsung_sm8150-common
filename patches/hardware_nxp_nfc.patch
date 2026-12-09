@@ -1,0 +1,33 @@
+diff --git a/pn8x/Android.bp b/pn8x/Android.bp
+index f196c5a..bef5a9c 100644
+--- a/pn8x/Android.bp
++++ b/pn8x/Android.bp
+@@ -138,3 +138,28 @@ cc_binary {
+         "1.2/Nfc.cpp",
+     ],
+ }
++
++// beyond1q: stock Samsung NXP NCI library.
++//
++// Samsung's 64-bit nxp.android.hardware.nfc@1.1-service calls
++// phNxpNciHal_register_sys_transceive_callback(), a Samsung extension that the
++// AOSP pn8x build does not export. Shipping the AOSP library makes the HAL die
++// at startup with:
++//   cannot locate symbol
++//   "_Z44phNxpNciHal_register_sys_transceive_callbackPF11p_dataStruc10NfcRequestE"
++// and com.android.nfc then waits forever for android.hardware.nfc@1.2::INfc.
++cc_prebuilt_library_shared {
++    name: "nfc_nci_nxp",
++    prefer: true,
++    proprietary: true,
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_stock/arm64/nfc_nci_nxp.so"],
++        },
++    },
++    compile_multilib: "64",
++    check_elf_files: false,
++}

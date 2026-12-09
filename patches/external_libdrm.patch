@@ -1,0 +1,31 @@
+diff --git a/Android.bp b/Android.bp
+index 149aed6..70da874 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -165,3 +165,26 @@ rust_bindgen {
+         "//external/rust/android-crates-io/crates/drm-ffi",
+     ],
+ }
++
++// beyond1q: stock vendor blob (ABI required by the prebuilt Samsung camera HAL).
++cc_prebuilt_library_shared {
++    name: "libdrm",
++    prefer: true,
++    min_sdk_version: "34",
++    apex_available: ["//apex_available:platform", "//apex_available:platform", "//apex_available:anyapex"],
++    vendor_available: true,
++    export_include_dirs: [ "include/drm", "android", ],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_libdrm/arm64/libdrm.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_libdrm/arm/libdrm.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}

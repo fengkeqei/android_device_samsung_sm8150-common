@@ -396,88 +396,29 @@
         <transport>hwbinder</transport>
         <fqname>@3.1::ISehSupplicant/default</fqname>
     </hal>
-<!-- v132bw41c: AIDL radio HALs republished by the system-domain radio
-     compat bridge (android.hardware.radio-service.compat.avium). Declared HERE
-     (the device manifest) because servicemanager refuses addService with
-     EX_ILLEGAL_ARGUMENT (-3) for any AIDL HAL not declared in the device
-     manifest, and the bridge CHECK()s on that failure -> crash loop -> download. -->
-    <hal format="aidl">
-        <name>android.hardware.radio.config</name>
-        <fqname>IRadioConfig/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.radio.data</name>
-        <fqname>IRadioData/slot1</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.radio.data</name>
-        <fqname>IRadioData/slot2</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.radio.messaging</name>
-        <fqname>IRadioMessaging/slot1</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.radio.messaging</name>
-        <fqname>IRadioMessaging/slot2</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.radio.modem</name>
-        <fqname>IRadioModem/slot1</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.radio.modem</name>
-        <fqname>IRadioModem/slot2</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.radio.network</name>
-        <fqname>IRadioNetwork/slot1</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.radio.network</name>
-        <fqname>IRadioNetwork/slot2</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.radio.sim</name>
-        <fqname>IRadioSim/slot1</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.radio.sim</name>
-        <fqname>IRadioSim/slot2</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.radio.voice</name>
-        <fqname>IRadioVoice/slot1</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.radio.voice</name>
-        <fqname>IRadioVoice/slot2</fqname>
-    </hal>
-    <!-- avium: AIDL KeyMint trio. The system-domain bridge
-         android.hardware.security.keymint-service.avium registers
-         IKeyMintDevice/ISecureClock/ISharedSecret/default on /dev/binder;
-         servicemanager aborts the service unless these are declared here (the
-         individual -service.xml fragments are inputs, not the runtime merged
-         manifest). keystore2 needs all three. -->
-    <hal format="aidl">
-        <name>android.hardware.security.keymint</name>
-        <version>4</version>
-        <fqname>IKeyMintDevice/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.security.keymint</name>
-        <version>3</version>
-        <fqname>IRemotelyProvisionedComponent/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.security.sharedsecret</name>
-        <fqname>ISharedSecret/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.security.secureclock</name>
-        <fqname>ISecureClock/default</fqname>
-    </hal>
-    <!-- avium: hwcomposer. surfaceflinger aborts with "failed to get hwcomposer
+<!-- beyond1q: the AIDL radio HAL instances (config/data/messaging/modem/
+     network/sim/voice, slot1/slot2) are now declared by the OSS AIDL radio HAL's
+     own VINTF fragment (hardware/samsung/aidl/radio/
+     android.hardware.radio-service.samsung.xml), installed via
+     vintf_fragment_modules. Declaring them here too would duplicate the
+     instances and abort the VINTF merge. -->
+
+    <!-- uwu 2026-11-27: the AIDL KeyMint/sharedsecret/secureclock
+         declarations were removed together with the software KeyMint service.
+         On A16 keystore2 builds its mandatory TEE device from *this* manifest:
+         if IKeyMintDevice/default is declared it insists on that exact AIDL
+         service, and when only the HIDL TEE keymaster is available it aborts
+         with "Trying to construct mandatory security level TEE". Without the
+         declaration keystore2 takes its km_compat path instead and wraps the
+         HIDL keymaster@4.0 TEE device as KeyMint:
+             Add emulation wrapper around Keymaster device for security level:
+             TRUSTED_ENVIRONMENT
+             Successfully registered Keystore 2.0 service.
+         That is the TEE-backed keystore we want. The stock keymaster service
+         is started from
+         vendor/etc/init/android.hardware.keymaster@4.0-service.rc through the
+         tee_km wrapper (see inject_vendor_tee_fixes.sh). -->
+    <!-- uwu: hwcomposer. surfaceflinger aborts with "failed to get hwcomposer
          service" unless IComposer/default is declared. The stock qti-display
          fragment declares 2.4, but this build runs the AOSP composer@2.1-service
          and a fragment plus a manifest entry for the same HAL makes VINTF fail
@@ -492,7 +433,7 @@
             <instance>default</instance>
         </interface>
     </hal>
-    <!-- avium: AIDL supplicant is NOT declared here. assemble_vintf rewrites
+    <!-- uwu: AIDL supplicant is NOT declared here. assemble_vintf rewrites
          version 5 down to the highest frozen version (4) in both a
          vintf_fragment and this file, so the declaration is written straight
          into the vendor image by inject_vendor_hidl_libs.sh instead (which

@@ -1,5 +1,5 @@
 diff --git a/src/crypto/asn1/a_int.cc b/src/crypto/asn1/a_int.cc
-index e6417055..99a5ea79 100644
+index e641705..99a5ea7 100644
 --- a/src/crypto/asn1/a_int.cc
 +++ b/src/crypto/asn1/a_int.cc
 @@ -345,6 +345,17 @@ int ASN1_INTEGER_get_int64(int64_t *out, const ASN1_INTEGER *a) {
@@ -21,7 +21,7 @@ index e6417055..99a5ea79 100644
    return asn1_string_get_int64(out, a, V_ASN1_ENUMERATED);
  }
 diff --git a/src/crypto/bytestring/cbs.cc b/src/crypto/bytestring/cbs.cc
-index fd11c5a8..59c43be4 100644
+index fd11c5a..59c43be 100644
 --- a/src/crypto/bytestring/cbs.cc
 +++ b/src/crypto/bytestring/cbs.cc
 @@ -26,6 +26,15 @@
@@ -41,7 +41,7 @@ index fd11c5a8..59c43be4 100644
    if (cbs->len < n) {
      return 0;
 diff --git a/src/crypto/stack/stack.cc b/src/crypto/stack/stack.cc
-index bbe5eb74..36bb9631 100644
+index bbe5eb7..36bb963 100644
 --- a/src/crypto/stack/stack.cc
 +++ b/src/crypto/stack/stack.cc
 @@ -130,6 +130,10 @@ void sk_pop_free(OPENSSL_STACK *sk, OPENSSL_sk_free_func free_func) {
@@ -56,7 +56,7 @@ index bbe5eb74..36bb9631 100644
    if (sk == NULL) {
      return 0;
 diff --git a/src/include/openssl/asn1.h b/src/include/openssl/asn1.h
-index f439acbf..ed1a347e 100644
+index f439acb..ed1a347 100644
 --- a/src/include/openssl/asn1.h
 +++ b/src/include/openssl/asn1.h
 @@ -1029,6 +1029,12 @@ OPENSSL_EXPORT int ASN1_INTEGER_get_uint64(uint64_t *out,
@@ -73,7 +73,7 @@ index f439acbf..ed1a347e 100644
  // on success or NULL or error. If |ai| is NULL, it returns a newly-allocated
  // |ASN1_INTEGER| on success instead, which the caller must release with
 diff --git a/src/include/openssl/bytestring.h b/src/include/openssl/bytestring.h
-index d5df0b2f..5f536937 100644
+index d5df0b2..5f53693 100644
 --- a/src/include/openssl/bytestring.h
 +++ b/src/include/openssl/bytestring.h
 @@ -56,10 +56,19 @@ struct cbs_st {
@@ -101,7 +101,7 @@ index d5df0b2f..5f536937 100644
  // CBS_skip advances |cbs| by |len| bytes. It returns one on success and zero
  // otherwise.
 diff --git a/src/include/openssl/stack.h b/src/include/openssl/stack.h
-index f422403c..37120350 100644
+index f422403..3712035 100644
 --- a/src/include/openssl/stack.h
 +++ b/src/include/openssl/stack.h
 @@ -306,6 +306,12 @@ OPENSSL_EXPORT OPENSSL_DEPRECATED void sk_free(OPENSSL_STACK *sk);

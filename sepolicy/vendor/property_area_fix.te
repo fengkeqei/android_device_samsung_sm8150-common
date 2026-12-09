@@ -1,0 +1,8 @@
+# /dev/__properties__: files are created in the properties_device domain and
+# then relabeled with fsetxattr() to properties_serial. AOSP grants init
+# create/setattr/relabelto but not relabelfrom; without this, enforcing boot
+# dies in PropertyInit() with "Failed to initialize property area".
+allow init properties_device:file relabelfrom;
+allow init properties_serial:file relabelfrom;
+allow init tmpfs:file relabelfrom;
+allow init tmpfs:dir relabelfrom;

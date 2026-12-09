@@ -10,3 +10,9 @@
 # 通配 allow 一并违反）。用官方宏声明 vendor 内部属性。
 vendor_internal_prop(qseecomd_prop)
 allow tee qseecomd_prop:property_service set;
+
+# qseecomd loads TEE applications from /efs (vTable and per-app blobs).
+# Without read access the keymaster/vaultkeeper TAs cannot start in enforcing.
+allow tee efs_file:dir r_dir_perms;
+allow tee efs_file:file r_file_perms;
+allow tee efs_file:lnk_file r_file_perms;

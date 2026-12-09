@@ -1,0 +1,67 @@
+# plat-side allows for denials that involve plat-private types (a vendor-domain
+# .te cannot name them -- checkpolicy rejects the unknown type).
+# v133: SystemSuspend polls power-supply and sysfs nodes; 260 denials in one
+# boot. suspend/resume and battery polling depend on the reads.
+allow system_suspend sysfs:file { open read getattr };
+allow system_suspend sysfs:dir { search open read getattr };
+allow system_suspend vendor_sysfs_battery_supply:file { open read getattr };
+allow system_suspend vendor_sysfs_battery_supply:dir { search open read getattr };
+# uwu_audio (plat-domain system audio HAL) writes the audioserver FIFO.
+allow avium_audio audioserver:fifo_file { write };
+
+# ---- 2026-12-07 enforcing sweep (plat/system_ext). type-name; filtered to system_ext-visible types.
+allow avium_audio vendor_default_prop:file { getattr map open read };
+allow avium_audio vendor_file:file { execute };
+allow avium_power vendor_default_prop:file { getattr map open read };
+allow crash_dump bluetooth_data_file:file { getattr map };
+allow init overlay_service:service_manager { find };
+allow init self:capability { sys_ptrace };
+allow init servicemanager:binder { call };
+allow init shell_exec:file { execute_no_trans };
+allow init system_file:file { execute_no_trans };
+allow kernel block_device:blk_file { open read };
+allow keystore kmsg_debug_device:chr_file { write };
+allow priv_app aac_drc_prop:file { open };
+allow priv_app vendor_default_prop:file { getattr open };
+allow radio cgroup:dir { search };
+allow radio vendor_default_prop:file { open };
+allow servicemanager init:binder { transfer };
+allow shell kernel:system { syslog_read };
+allow shell vendor_file:file { getattr open read };
+allow system_app vendor_default_prop:file { getattr open };
+allow system_server pih_disable_prop:file { getattr map open };
+allow toolbox linkerconfig_file:dir { getattr };
+allow toolbox mnt_user_file:dir { getattr };
+allow untrusted_app aac_drc_prop:file { getattr open };
+allow untrusted_app cgroup:dir { search };
+allow untrusted_app input_device:chr_file { getattr };
+allow untrusted_app postinstall_mnt_dir:dir { getattr };
+allow untrusted_app proc_net:file { open read };
+allow untrusted_app proc_net_tcp_udp:file { read };
+allow untrusted_app proc_pid_max:file { open read };
+allow untrusted_app proc_version:file { read };
+allow untrusted_app self:netlink_route_socket { bind nlmsg_readpriv };
+allow untrusted_app selinuxfs:file { open read };
+allow untrusted_app sysfs:dir { read };
+allow untrusted_app sysfs_net:dir { search };
+allow untrusted_app vendor_default_prop:file { getattr open };
+allow untrusted_app window_service:service_manager { find };
+allow untrusted_app_29 self:qipcrtr_socket { create getattr read setopt write };
+allow untrusted_app_29 vendor_file:file { execute getattr map open read };
+allow untrusted_app_30 cgroup:dir { search };
+allow untrusted_app_30 rootfs:dir { open read };
+allow vold_prepare_subdirs checkin_data_file:dir { relabelfrom };
+allow webview_zygote zygote_tmpfs:file { map };
+
+# ---- 2026-12-07 pass3 residual (plat)
+allow mediaswcodec custom_version_prop:file { read };
+allow mediaswcodec misctrl_prop:file { read };
+allow priv_app vm_data_file:dir { getattr };
+allow system_server pih_disable_prop:file { read };
+allow vendor_init init_service_status_private_prop:file { read };
+
+# pass3 cross permissive
+permissive avium_audio;
+
+# 2026-12-07: dex2oat searches /data/user/0 (system_data_file) during app dexopt.
+allow dex2oat system_data_file:dir { search getattr open read };

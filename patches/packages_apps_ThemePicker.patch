@@ -1,0 +1,24 @@
+diff --git a/Android.bp b/Android.bp
+index 589c23b..279eeac 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -115,8 +115,18 @@ java_defaults {
+ 
+     use_embedded_native_libs: true,
+ 
++    // beyond1q: R8 is enabled here (upstream has `enabled: false`).
++    //
++    // With optimization off the APK keeps five raw dex files -- classes.dex
++    // through classes5.dex, about 44 MB of dex inside a 49 MB APK. A package
++    // that size also gets no useful prebuilt odex (the shipped
++    // ThemePicker.odex was 295 KB), so the device has to dex2oat all five dex
++    // files on first boot; that takes minutes with the screen stuck on the boot
++    // animation and adbd not up yet, which looks exactly like a brick.
++    // Enabling R8 shrinks the dex substantially and lets dexpreopt produce a
++    // real odex, the same way Launcher3QuickStep ends up with a 33 MB odex.
+     optimize: {
+-        enabled: false,
++        enabled: true,
+     },
+     kotlincflags: ["-Xjvm-default=all"],
+     certificate: "",

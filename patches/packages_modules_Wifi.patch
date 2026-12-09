@@ -1,5 +1,5 @@
 diff --git a/aidl/mainline_supplicant/Android.bp b/aidl/mainline_supplicant/Android.bp
-index 01f5fecb7f..0dbe345b6a 100644
+index 01f5fec..0dbe345 100644
 --- a/aidl/mainline_supplicant/Android.bp
 +++ b/aidl/mainline_supplicant/Android.bp
 @@ -15,6 +15,18 @@
@@ -21,3 +21,233 @@ index 01f5fecb7f..0dbe345b6a 100644
      imports: ["android.hardware.wifi.supplicant-V5"],
      srcs: ["android/system/wifi/mainline_supplicant/*.aidl"],
      backend: {
+diff --git a/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java b/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java
+index ff68fb0..063537d 100644
+--- a/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java
++++ b/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java
+@@ -4127,9 +4127,22 @@ public class WifiP2pServiceImpl extends IWifiP2pManager.Stub {
+                         mGroup = (WifiP2pGroup) message.obj;
+                         if (mVerboseLoggingEnabled) logd(getName() + " group started");
+                         if (mGroup.isGroupOwner()
+-                                && EMPTY_DEVICE_ADDRESS.equals(mGroup.getOwner().deviceAddress)) {
++                                && isEmptyDeviceAddress(mGroup.getOwner().deviceAddress)) {
+                             // wpa_supplicant doesn't set own device address to go_dev_addr.
+-                            mGroup.getOwner().deviceAddress = mThisDevice.deviceAddress;
++                            // beyond1q: on this port it reports 02:00:00:00:00:00 until
++                            // p2p0 exists; read the interface MAC here (it is up by now)
++                            // so the advertised owner address matches go_dev_addr and
++                            // peers (Samsung Quick Share) stop aborting with
++                            // "GO addr not match".
++                            String ifaceAddr = getP2pIfaceMacAddress();
++                            if (!isEmptyDeviceAddress(ifaceAddr)) {
++                                mGroup.getOwner().deviceAddress = ifaceAddr;
++                                if (isEmptyDeviceAddress(mThisDevice.deviceAddress)) {
++                                    mThisDevice.deviceAddress = ifaceAddr;
++                                }
++                            } else {
++                                mGroup.getOwner().deviceAddress = mThisDevice.deviceAddress;
++                            }
+                         }
+                         // We hit this scenario when a persistent group is reinvoked
+                         if (mGroup.getNetworkId() == WifiP2pGroup.NETWORK_ID_PERSISTENT) {
+@@ -4918,6 +4931,15 @@ public class WifiP2pServiceImpl extends IWifiP2pManager.Stub {
+ 
+         class GroupNegotiationState extends RunnerState {
+ 
++            /**
++             * beyond1q: Samsung's supplicant (HIDL) does not deliver
++             * onGroupStarted for the CLIENT role, so the state machine would
++             * stay here forever while the app polls REQUEST_CONNECTION_INFO.
++             * Snapshot the p2p-* group interfaces at entry; a new one appearing
++             * during negotiation is the group the supplicant already started.
++             */
++            private final Set<String> mGroupIfacesOnEnter = new HashSet<>();
++
+             /**
+              * The Runner state Constructor
+              *
+@@ -4927,10 +4949,35 @@ public class WifiP2pServiceImpl extends IWifiP2pManager.Stub {
+                 super(threshold, localLog);
+             }
+ 
++            private static void collectGroupIfaces(@NonNull Set<String> out) {
++                try {
++                    Enumeration<NetworkInterface> ifaces =
++                            NetworkInterface.getNetworkInterfaces();
++                    while (ifaces != null && ifaces.hasMoreElements()) {
++                        NetworkInterface ni = ifaces.nextElement();
++                        String name = ni.getName();
++                        if (name != null && name.startsWith("p2p-") && ni.isUp()) {
++                            out.add(name);
++                        }
++                    }
++                } catch (Exception e) {
++                    Log.e(TAG, "collectGroupIfaces: " + e);
++                }
++            }
++
++            private String findNewGroupIface() {
++                Set<String> now = new HashSet<>();
++                collectGroupIfaces(now);
++                now.removeAll(mGroupIfacesOnEnter);
++                return now.isEmpty() ? null : now.iterator().next();
++            }
++
+             @Override
+             public void enterImpl() {
+                 logSmStateName(this.getName(),
+                         getCurrentState() != null ? getCurrentState().getName() : "");
++                mGroupIfacesOnEnter.clear();
++                collectGroupIfaces(mGroupIfacesOnEnter);
+             }
+ 
+             @Override
+@@ -4942,6 +4989,39 @@ public class WifiP2pServiceImpl extends IWifiP2pManager.Stub {
+             public boolean processMessageImpl(Message message) {
+                 logSmMessage(getName(), message);
+                 switch (message.what) {
++                    case WifiP2pManager.REQUEST_CONNECTION_INFO: {
++                        // beyond1q: client-role fallback. The vendor (Samsung)
++                        // supplicant starts the group but never calls the HIDL
++                        // onGroupStarted callback for the CLIENT role, so the
++                        // GROUP_STARTED event below never arrives and the app's
++                        // connect() waits until it cancels. The app polls this
++                        // message every ~400ms while negotiating; if a p2p-*
++                        // interface appeared since we entered this state, the
++                        // supplicant has already formed the group.
++                        if (mGroup == null && !mAutonomousGroup && mSavedPeerConfig != null
++                                && !TextUtils.isEmpty(mSavedPeerConfig.deviceAddress)) {
++                            String groupIfname = findNewGroupIface();
++                            if (groupIfname != null) {
++                                Log.i(TAG, "Supplicant omitted onGroupStarted for client"
++                                        + " role; synthesizing group on " + groupIfname);
++                                WifiP2pGroup group = new WifiP2pGroup();
++                                group.setInterface(groupIfname);
++                                group.setIsGroupOwner(false);
++                                group.setNetworkId(WifiP2pGroup.NETWORK_ID_TEMPORARY);
++                                WifiP2pDevice owner = new WifiP2pDevice();
++                                owner.deviceAddress = mSavedPeerConfig.deviceAddress;
++                                group.setOwner(owner);
++                                mGroup = group;
++                                sendMessage(WifiP2pMonitor.P2P_GROUP_STARTED_EVENT, group);
++                                // Do not swallow the poll: the app's
++                                // requestConnectionInfoSuspend blocks on this
++                                // reply, and a missing reply froze its retry
++                                // loop (WebSocket was never attempted).
++                                return NOT_HANDLED;
++                            }
++                        }
++                        return NOT_HANDLED;
++                    }
+                     // We ignore these right now, since we get a GROUP_STARTED notification
+                     // afterwards
+                     case WifiP2pMonitor.P2P_GO_NEGOTIATION_SUCCESS_EVENT:
+@@ -4960,9 +5040,22 @@ public class WifiP2pServiceImpl extends IWifiP2pManager.Stub {
+                         }
+                         mWifiNative.p2pStopFind();
+                         if (mGroup.isGroupOwner()
+-                                && EMPTY_DEVICE_ADDRESS.equals(mGroup.getOwner().deviceAddress)) {
++                                && isEmptyDeviceAddress(mGroup.getOwner().deviceAddress)) {
+                             // wpa_supplicant doesn't set own device address to go_dev_addr.
+-                            mGroup.getOwner().deviceAddress = mThisDevice.deviceAddress;
++                            // beyond1q: on this port it reports 02:00:00:00:00:00 until
++                            // p2p0 exists; read the interface MAC here (it is up by now)
++                            // so the advertised owner address matches go_dev_addr and
++                            // peers (Samsung Quick Share) stop aborting with
++                            // "GO addr not match".
++                            String ifaceAddr = getP2pIfaceMacAddress();
++                            if (!isEmptyDeviceAddress(ifaceAddr)) {
++                                mGroup.getOwner().deviceAddress = ifaceAddr;
++                                if (isEmptyDeviceAddress(mThisDevice.deviceAddress)) {
++                                    mThisDevice.deviceAddress = ifaceAddr;
++                                }
++                            } else {
++                                mGroup.getOwner().deviceAddress = mThisDevice.deviceAddress;
++                            }
+                         }
+                         if (mGroup.getNetworkId() == WifiP2pGroup.NETWORK_ID_PERSISTENT) {
+                              // update cache information and set network id to mGroup.
+@@ -7178,14 +7271,20 @@ public class WifiP2pServiceImpl extends IWifiP2pManager.Stub {
+             if (device == null) {
+                 return null;
+             }
+-            WifiP2pDevice result = new WifiP2pDevice(device);
+-            if (device.deviceAddress != null
+-                    && mThisDevice.deviceAddress != null
+-                    && device.deviceAddress.length() > 0
+-                    && mThisDevice.deviceAddress.equals(device.deviceAddress)) {
+-                result.deviceAddress = ANONYMIZED_DEVICE_ADDRESS;
+-            }
+-            return result;
++            // beyond1q: do not anonymize our own P2P address.
++            //
++            // AOSP replaces it with ANONYMIZED_DEVICE_ADDRESS
++            // ("02:00:00:00:00:00") in every P2P broadcast; the
++            // LOCAL_MAC_ADDRESS permission only affects binder queries, not
++            // broadcasts. catShare (the catShare/互传-联盟 client) builds its
++            // BLE handshake payload from the broadcast group, so it advertised
++            // 02:00:00:00:00:00 as the group owner. Samsung Quick Share joins
++            // the group, compares that value with the real go_dev_addr and
++            // aborts ("GO addr not match, disconnect it!!!") 1s later, which is
++            // exactly the one-way catShare->QuickShare failure. This device
++            // does not support P2P MAC randomization and Samsung's own
++            // framework does not anonymize either, so pass the copy through.
++            return new WifiP2pDevice(device);
+         }
+ 
+         /**
+@@ -7773,6 +7872,38 @@ public class WifiP2pServiceImpl extends IWifiP2pManager.Stub {
+ 
+         }
+ 
++        // beyond1q: Samsung's HIDL supplicant returns 02:00:00:00:00:00 from
++        // p2pGetDeviceAddress() on this port, so the framework advertises a
++        // bogus group owner address. catShare then writes that value into its
++        // BLE payload and the peer (Samsung Quick Share) joins the group and
++        // immediately bails out with "GO addr not match, disconnect it!!!".
++        // The real P2P device address is the p2p0 interface MAC
++        // (matches the go_dev_addr the supplicant reports in
++        // P2P-GROUP-STARTED).
++        private static boolean isEmptyDeviceAddress(String addr) {
++            return addr == null || addr.isEmpty()
++                    || EMPTY_DEVICE_ADDRESS.equals(addr)
++                    || "02:00:00:00:00:00".equals(addr);
++        }
++
++        private static String getP2pIfaceMacAddress() {
++            try {
++                NetworkInterface ni = NetworkInterface.getByName("p2p0");
++                if (ni == null) return null;
++                byte[] mac = ni.getHardwareAddress();
++                if (mac == null || mac.length != 6) return null;
++                StringBuilder sb = new StringBuilder();
++                for (int i = 0; i < 6; i++) {
++                    if (i > 0) sb.append(':');
++                    sb.append(String.format("%02x", mac[i] & 0xff));
++                }
++                return sb.toString();
++            } catch (Exception e) {
++                Log.e(TAG, "getP2pIfaceMacAddress: " + e);
++                return null;
++            }
++        }
++
+         private void initializeP2pSettings() {
+             mThisDevice.deviceName = getPersistedDeviceName();
+             mThisDevice.primaryDeviceType = mContext.getResources().getString(
+@@ -7787,6 +7918,15 @@ public class WifiP2pServiceImpl extends IWifiP2pManager.Stub {
+             mWifiNative.setConfigMethods("virtual_push_button physical_display keypad");
+ 
+             mThisDevice.deviceAddress = mWifiNative.p2pGetDeviceAddress();
++            if (isEmptyDeviceAddress(mThisDevice.deviceAddress)) {
++                String ifaceAddr = getP2pIfaceMacAddress();
++                if (!isEmptyDeviceAddress(ifaceAddr)) {
++                    Log.i(TAG, "beyond1q: p2pGetDeviceAddress() returned "
++                            + mThisDevice.deviceAddress + ", using p2p0 MAC "
++                            + ifaceAddr);
++                    mThisDevice.deviceAddress = ifaceAddr;
++                }
++            }
+             if (!mWifiGlobals.isP2pMacRandomizationSupported()) {
+                 mSettingsConfigStore.put(WIFI_P2P_DEVICE_ADDRESS, mThisDevice.deviceAddress);
+             }

@@ -1,0 +1,24 @@
+diff --git a/Android.bp b/Android.bp
+index 1114e56..647f49b 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -85,6 +85,9 @@ cc_defaults {
+ 
+ cc_library_shared {
+     name: "libkeymaster_messages",
++    // Samsung's TEE libkeymaster4 ships the same soname; it must win in
++    // /vendor/lib64, so the AOSP copy is installed under a distinct name.
++    stem: "libkeymaster_messages.aosp",
+     srcs: [
+         "android_keymaster/android_keymaster_messages.cpp",
+         "android_keymaster/android_keymaster_utils.cpp",
+@@ -331,6 +334,9 @@ cc_library_shared {
+ 
+ cc_library {
+     name: "libkeymaster4",
++    // The TEE prebuilt (device/samsung/sm8150-common/tee_keymaster) installs
++    // the original name; keep the AOSP artifact out of its way.
++    stem: "libkeymaster4.aosp",
+     srcs: [
+         "legacy_support/keymaster_passthrough_key.cpp",
+         "legacy_support/keymaster_passthrough_engine.cpp",

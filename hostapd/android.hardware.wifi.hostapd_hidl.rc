@@ -1,0 +1,33 @@
+# Samsung/Broadcom hostapd (stock blob) on the A16 base.
+#
+# Samsung's hostapd registers HIDL IHostapd 1.0-1.2 plus ISehHostapd 3.0; the
+# interface lines make init lazy-start it when HostapdHalHidlImp asks
+# hwservicemanager for IHostapd. This is what enables 802.11ax SoftAP: the
+# AOSP AIDL hostapd has no HE AP capabilities from nl80211 on this driver.
+#
+# Service name is kept distinct from the AOSP "hostapd" definition for the same
+# reason as the supplicant: both rc files can be present and the framework uses
+# the HIDL interface mapping, not ctl.start.
+service hostapd_hidl /vendor/bin/hw/hostapd_samsung
+    interface android.hardware.wifi.hostapd@1.0::IHostapd default
+    interface android.hardware.wifi.hostapd@1.1::IHostapd default
+    interface android.hardware.wifi.hostapd@1.2::IHostapd default
+    interface vendor.samsung.hardware.wifi.hostapd@3.0::ISehHostapd default
+    class main
+    capabilities NET_ADMIN NET_RAW
+    user wifi
+    group wifi net_raw net_admin
+    disabled
+    oneshot
+
+on post-fs-data
+    mkdir /data/vendor/wifi 0770 wifi wifi
+    mkdir /data/vendor/wifi/hostapd 0770 wifi wifi
+    mkdir /data/vendor/wifi/hostapd/sockets 0770 wifi wifi
+
+# Samsung hostapd reads this property when building the SoftAP config and
+# programs the driver through HAPD_SET_AX_MODE. Without it the AP comes up as
+# 11n even though the framework requested AX (the standard HIDL enable80211AX
+# field alone does not reach Samsung's bcmdhd 11ax path).
+on boot
+    setprop vendor.wifiap.axmode 1

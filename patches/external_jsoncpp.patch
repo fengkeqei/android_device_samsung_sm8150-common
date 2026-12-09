@@ -1,0 +1,35 @@
+diff --git a/Android.bp b/Android.bp
+index b8207b9..f70737b 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -94,3 +94,30 @@ cc_library_headers {
+     export_include_dirs: ["include"],
+     host_supported: true,
+ }
++
++// beyond1q: stock vendor blob (ABI required by the prebuilt Samsung camera HAL).
++cc_prebuilt_library_shared {
++    name: "libjsoncpp",
++    prefer: true,
++    min_sdk_version: "29",
++    apex_available: ["//apex_available:platform", "//apex_available:platform", "//apex_available:anyapex"],
++    vendor_available: true,
++    double_loadable: true,
++    // beyond1q: this prebuilt shadows the source libjsoncpp for every
++    // partition, so it must export the same include dir. Without it
++    // frameworks/native/vulkan/vkjson fails ('json/json.h' file not found).
++    export_include_dirs: ["include"],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_libjsoncpp/arm64/libjsoncpp.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_libjsoncpp/arm/libjsoncpp.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}

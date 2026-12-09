@@ -1,5 +1,5 @@
 diff --git a/keystore2/keystore2.rc b/keystore2/keystore2.rc
-index e669b18b..9fa3b917 100644
+index e669b18..9fa3b91 100644
 --- a/keystore2/keystore2.rc
 +++ b/keystore2/keystore2.rc
 @@ -10,8 +10,24 @@ service keystore2 /system/bin/keystore2 /data/misc/keystore

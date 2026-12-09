@@ -122,7 +122,38 @@ vendor.fingerprint.init_requests=10000,30,10001
 
 # Dual-SIM (SM-G9730). persist prop lives in /data — a data wipe drops it,
 # so seed it from build.prop too (Round 71).
+#
+# Both spellings are needed and they are read by different layers:
+#   persist.radio.multisim.config         -> TelephonyProperties.java:198
+#       PROPERTY_MULTI_SIM_CONFIG. TelephonyManager.getMultiSimConfiguration()
+#       reads it and getActiveModemCount() turns DSDS into 2, which is what
+#       PhoneFactory uses to decide how many Phone objects to create. Without
+#       it the value is "" -> MultiSimVariants.UNKNOWN -> 1 phone, and Settings
+#       shows a single SIM even though both rild instances are up.
+#   persist.vendor.radio.multisim.config  -> vendor side (rild /
+#       init.class_main.sh starts ril-daemon2 when this reads dsds).
+# Setting only the vendor-prefixed one is what left the device looking
+# single-SIM after every other piece was already in place.
+persist.radio.multisim.config=dsds
 persist.vendor.radio.multisim.config=dsds
+
+# Dual-SIM, the half that was missing (v142).
+#
+# /mnt/vendor/efs/factory.prop on this unit contains exactly one line:
+#     ro.multisim.simslotcount=2
+# and secril_config_svc (hardware/samsung/ril/secril_config_svc) pushes it
+# verbatim, so ro.multisim.simslotcount reads 2 while
+# ro.vendor.multisim.simslotcount stays unset. sehradiomanager,
+# however, looks up the vendor-prefixed name:
+#     int slotCount = GetIntProperty("ro.vendor.multisim.simslotcount", 1);
+# and loops `for (slot = 1; slot <= slotCount; slot++)`. With the prop absent
+# it defaults to 1, so only one SehRadio client is registered, PhoneFactory's
+# getActiveModemCount() comes back 1, and the device presents as single-SIM:
+# no SIM 2 entry in 4636's phone-index spinner, no second subscription.
+# The fallback in secril_config_svc (when factory.prop cannot be read at all)
+# sets both names, which is the hint that stock expects them to agree.
+# Setting it here also keeps the value when the blob pushes factory.prop.
+ro.vendor.multisim.simslotcount=2
 ro.vendor.selinux_permissive=1
 
 # === A16 bring-up: HAL variant + renderengine + usb (verified on device) ===
@@ -137,6 +168,21 @@ ro.hardware.memtrack=msmnile
 debug.renderengine.backend=skiaglthreaded
 # adbd on boot (persist.sys.usb.config -> sys.usb.config=adb -> start adbd)
 persist.sys.usb.config=adb
+# ro.adb.secure=0 is set here rather than left to
+# inject_vendor_hidl_libs.sh's vendor build.prop patch.
+#
+# The script appends `ro.adb.secure=0` and `persist.sys.usb.config=adb` to the
+# vendor build.prop as part of its post-build surgery, but that surgery only
+# runs when build_detached.sh reaches it, i.e. after a build that printed
+# "build completed successfully". A build that is interrupted (a timeout, a
+# Ctrl-C, an OOM) leaves vendor.img unpatched, and the symptom is not an obvious
+# error: adbd comes up requiring USB authorisation, no key is on the device, so
+# the device shows the boot animation with no adb and looks bricked. Setting it
+# here puts the value in system/build.prop, which is always built, so the
+# property survives regardless of whether the post-processing step ran.
+ro.adb.secure=0
 # Samsung A12 vendor build.prop value; surfaceflinger refuses to start without it
-ro.sf.lcd_density=420
-ro.sf.init.lcd_density=560
+# Uwu beyond1q: default density is 460 dpi (user preference); keep the init
+# value in sync so the first frames are already laid out correctly.
+ro.sf.lcd_density=460
+ro.sf.init.lcd_density=460

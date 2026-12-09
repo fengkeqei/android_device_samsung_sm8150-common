@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  beyond1q: ImsMediaService captures the VoLTE uplink through AAudio while the
+  platform is in AUDIO_MODE_IN_CALL. AudioPolicyService's concurrent-capture
+  policy only lets a client record during a call when it holds
+  CAPTURE_AUDIO_OUTPUT (AudioPolicyInterfaceImpl.cpp:
+      bool canBypassConcurrentPolicy = CHECK_PERM(CAPTURE_AUDIO_OUTPUT, uid);
+      canCaptureCall = recordClient->canBypassConcurrentPolicy;
+  ), otherwise the record is silenced and delivers all-zero PCM, which is
+  exactly the "AMR-WB no data" uplink seen on the air. The package requests the
+  permission in its manifest; grant it here so the privileged app is allowed.
+-->
+<permissions>
+    <privapp-permissions package="com.android.telephony.imsmedia">
+        <permission name="android.permission.CAPTURE_AUDIO_OUTPUT"/>
+    </privapp-permissions>
+</permissions>

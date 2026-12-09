@@ -11,7 +11,7 @@
 LOCAL_PATH := $(call my-dir)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_hidl_lib64_libgps_utils_so
+LOCAL_MODULE := samsung_hidl_lib64_libgps_utils_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libgps.utils.so
@@ -21,7 +21,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_hidl_lib64_liblocation_api_so
+LOCAL_MODULE := samsung_hidl_lib64_liblocation_api_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/liblocation_api.so
@@ -31,7 +31,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_hidl_lib64_libloc_core_so
+LOCAL_MODULE := samsung_hidl_lib64_libloc_core_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libloc_core.so
@@ -41,7 +41,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_hidl_lib64_libOpenCL_so
+LOCAL_MODULE := samsung_hidl_lib64_libOpenCL_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libOpenCL.so
@@ -51,7 +51,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_hidl_lib64_libsynaFpSensorTestNwd_so
+LOCAL_MODULE := samsung_hidl_lib64_libsynaFpSensorTestNwd_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libsynaFpSensorTestNwd.so
@@ -61,7 +61,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_hidl_lib64_libxml_so
+LOCAL_MODULE := samsung_hidl_lib64_libxml_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libxml.so

@@ -1,17 +1,39 @@
 diff --git a/Keystore.cpp b/Keystore.cpp
-index fd8a887..b114231 100644
+index fd8a887..d76b2cc 100644
 --- a/Keystore.cpp
 +++ b/Keystore.cpp
-@@ -104,7 +104,7 @@ bool KeystoreOperation::finish(std::string* output) {
+@@ -16,6 +16,9 @@
+ 
+ #include "Keystore.h"
+ 
++#include <chrono>
++#include <thread>
++
+ #include <android-base/logging.h>
+ 
+ #include <aidl/android/hardware/security/keymint/SecurityLevel.h>
+@@ -104,7 +107,19 @@ bool KeystoreOperation::finish(std::string* output) {
  }
  
  Keystore::Keystore() {
 -    ::ndk::SpAIBinder binder(AServiceManager_waitForService(keystore2_service_name));
-+    ::ndk::SpAIBinder binder(AServiceManager_getService(keystore2_service_name));
++    // init's installkey runs as soon as vold is up, while keystore2 still has
++    // to bring up the TEE-backed Keymaster HAL.  On this device that takes
++    // longer than the 5 s that AServiceManager_getService() waits, so poll for
++    // up to 30 s instead of failing and letting init reboot into recovery with
++    // reason=enablefilecrypto_failed.
++    ::ndk::SpAIBinder binder;
++    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
++    while (true) {
++        binder = ::ndk::SpAIBinder(AServiceManager_checkService(keystore2_service_name));
++        if (binder.get() != nullptr) break;
++        if (std::chrono::steady_clock::now() >= deadline) break;
++        std::this_thread::sleep_for(std::chrono::milliseconds(200));
++    }
      auto keystore2Service = ks2::IKeystoreService::fromBinder(binder);
  
      if (!keystore2Service) {
-@@ -224,7 +224,7 @@ KeystoreOperation Keystore::begin(const std::string& key, const km::Authorizatio
+@@ -224,7 +239,7 @@ KeystoreOperation Keystore::begin(const std::string& key, const km::Authorizatio
  }
  
  void Keystore::earlyBootEnded() {
@@ -20,7 +42,7 @@ index fd8a887..b114231 100644
      auto maint_service = ks2_maint::IKeystoreMaintenance::fromBinder(binder);
  
      if (!maint_service) {
-@@ -237,7 +237,7 @@ void Keystore::earlyBootEnded() {
+@@ -237,7 +252,7 @@ void Keystore::earlyBootEnded() {
  }
  
  void Keystore::deleteAllKeys() {

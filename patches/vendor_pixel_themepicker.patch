@@ -1,0 +1,25 @@
+diff --git a/overlay/SettingsOverlayThemePicker/res/values/config.xml b/overlay/SettingsOverlayThemePicker/res/values/config.xml
+index 7e865e0..118fb33 100644
+--- a/overlay/SettingsOverlayThemePicker/res/values/config.xml
++++ b/overlay/SettingsOverlayThemePicker/res/values/config.xml
+@@ -10,4 +10,20 @@
+     <!-- Package name and fully-qualified class name for the wallpaper picker activity. -->
+     <string name="config_wallpaper_picker_package">com.google.android.apps.wallpaper</string>
+     <string name="config_wallpaper_picker_class">com.google.android.apps.wallpaper.picker.CategoryPickerActivity</string>
++
++    <!-- beyond1q: the entry that actually opens the "Wallpaper & style" editor.
++         Settings' TopLevelWallpaperPreferenceController reads this string, and
++         when it is empty (Settings' own default in
++         packages/apps/Settings/res/values/config.xml is "") it falls back to
++         config_wallpaper_picker_class above, i.e. CategoryPickerActivity. That
++         activity only offers wallpaper selection, which is why the entry used
++         to change wallpapers but showed no colours, icon shapes, fonts or lock
++         screen options.
++         In AOSP this value comes from vendor/lineage/overlay/common, which this
++         port does not inherit. It belongs here rather than in a separate
++         vendor/custom overlay: a second RRO targeting Settings would compete
++         with this one for the same resource ids (both carry
++         config_wallpaper_picker_*), and the ThemePicker apk has to be installed
++         for the activity to resolve anyway. -->
++    <string name="config_styles_and_wallpaper_picker_class">com.android.customization.picker.CustomizationPickerActivity</string>
+ </resources>

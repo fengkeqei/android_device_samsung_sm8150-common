@@ -1,0 +1,33 @@
+diff --git a/sensorservice/libsensorndkbridge/Android.bp b/sensorservice/libsensorndkbridge/Android.bp
+index 1783cb5..c970d39 100644
+--- a/sensorservice/libsensorndkbridge/Android.bp
++++ b/sensorservice/libsensorndkbridge/Android.bp
+@@ -54,3 +54,28 @@ cc_library_shared {
+         "android.hardware.sensors-V1-convert",
+     ],
+ }
++
++// beyond1q: stock vendor blob. Samsung's camera HALs resolve the
++// ALooper_forCamera/ALooper_pollOnce_camera/ALooper_release_forCamera symbols
++// from this library; the AOSP build does not export them, which made the
++// CamX stats (AEC/AWB/AF) engines fail to load and the camera session abort.
++cc_prebuilt_library_shared {
++    name: "libsensorndkbridge",
++    prefer: true,
++    proprietary: true,
++    header_libs: [ "libandroid_sensor_headers", ],
++    export_header_lib_headers: [ "libandroid_sensor_headers", ],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_stock/arm64/libsensorndkbridge.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_stock/arm/libsensorndkbridge.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}

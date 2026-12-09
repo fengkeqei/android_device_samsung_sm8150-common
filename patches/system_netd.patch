@@ -1,0 +1,21 @@
+diff --git a/server/TetherController.cpp b/server/TetherController.cpp
+index b159d95..46753c9 100644
+--- a/server/TetherController.cpp
++++ b/server/TetherController.cpp
+@@ -291,7 +291,15 @@ int TetherController::startTethering(bool usingLegacyDnsProxy, int num_addrs, ch
+         return -res;
+     }
+     const android::base::ScopeGuard attrGuard = [&] { posix_spawnattr_destroy(&attr); };
+-    res = posix_spawnattr_setflags(&attr, POSIX_SPAWN_USEVFORK | POSIX_SPAWN_CLOEXEC_DEFAULT);
++    // Avium beyond1q: do not request POSIX_SPAWN_CLOEXEC_DEFAULT. On this 4.14
++    // kernel bionic implements that flag with close_range(2) (Linux >= 5.9) and
++    // exits the spawn child with 127 before execve when the syscall is missing,
++    // so dnsmasq never started and tetherDnsSet failed with EREMOTEIO (121),
++    // which made IpServer abort every tether and the soft AP shut down right
++    // after AP-ENABLED. bionic's spawn.cpp has a /proc/self/fd fallback now, but
++    // keep the flag off here as well: dnsmasq closes inherited descriptors in
++    // closeUnwantedFileDescriptors() at startup anyway.
++    res = posix_spawnattr_setflags(&attr, POSIX_SPAWN_USEVFORK);
+     if (res) {
+         ALOGE("posix_spawnattr_setflags failed (%s)", strerror(res));
+         return -res;

@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Replay the Avium beyond1q modifications that live outside the device tree.
+# Replay the Uwu beyond1q modifications that live outside the device tree.
 #
 # The device tree (device/samsung/beyond1q, device/samsung/sm8150-common,
 # vendor/samsung/sm8150-common) is the primary carrier for this port's fixes:
@@ -44,8 +44,33 @@ PROJECTS=(
     hardware/qcom-caf/wlan
     hardware/qcom/sm8150/gps
     packages/apps/CarrierConfig
+    packages/services/Telephony
+    # packages/modules/ImsMedia: krazey fork (A17 media API, revision main =
+    # cb1dd74). Local bring-up changes:
+    #  - PCM_BUFFER_SIZE 640 -> 1600 (ImsMediaAudioDefine.h): Samsung's capture
+    #    HAL reports framesPerBurst=688/1376, above the AOSP-era 640 cap, which
+    #    failed the AudioSource node and tore calls down with
+    #    CODE_MEDIA_INIT_FAILED.
+    #  - IAudioSourceNode::Start() override: BaseNode::Start() is a no-op for a
+    #    node with IsRunTimeStart()==false, so startNodes()/UpdateConfig() left
+    #    the microphone closed and the uplink emitted AMR "no data" frames.
+    #  - ImsMediaAudioSource: read one ptime of PCM instead of a whole burst (the
+    #    payload encoder assumes one frame per buffer) and timestamp frames from
+    #    a sample clock instead of the wall clock (wall-clock jumps made the far
+    #    end hear clicks).
+    #  - IAudioSourceNode::onDataFrame: pass that sample timestamp through.
+    #  - ImsMediaTrace: IMLOGD no longer gated on ro.debuggable so bring-up
+    #    logging works on this product build.
+    #  - AndroidManifest: request CAPTURE_AUDIO_OUTPUT; AudioPolicyService
+    #    silences capture without it while the platform is in AUDIO_MODE_IN_CALL.
+    # The old pre-fork AEC patch is gone; if call audio needs AEC it has to be
+    # re-ported against the fork (the framework AEC effect cannot load here).
     packages/modules/ImsMedia
-    packages/modules/ImsStack
+    # packages/modules/ImsStack deliberately absent: it is now the upstream
+    # krazey fork (see .repo/local_manifests/beyond1q.xml), consumed as-is.
+    # This port used to carry patches against an AOSP ImsStack that did not
+    # exist in the tree; with the fork in place those patches would apply to
+    # unrelated code.
     packages/modules/Bluetooth
     packages/modules/Connectivity
     packages/modules/Wifi
@@ -64,8 +89,34 @@ PROJECTS=(
     vendor/qcom/opensource/data-ipa-cfg-mgr-legacy-um
     vendor/qcom/opensource/power
     prebuilts/r8
-    build/make
+    # beyond1q: additional upstream projects with local edits, archived as patches
+    bionic
+    build/soong
+    external/jsoncpp
+    external/libdrm
+    external/libexif
+    external/lzma
+    external/pcre
+    external/tinyxml
+    frameworks/hardware/interfaces
+    frameworks/opt/net/wifi
+    hardware/nxp/nfc
+    packages/apps/CatShare
+    packages/apps/Launcher3
+    packages/apps/ParanoidSense
+    packages/modules/ImsStack
+    prebuilts/misc
+    system/keymaster
+    system/libhidl
+    system/libhwbinder
+    system/netd
+    vendor/qcom/opensource/display
+    # build/make intentionally NOT managed: its only local changes are product
+    # signing keys (privacy) and must not be exported into a patch.
     kernel/samsung/sm8150
+    vendor/pixel/launcher
+    vendor/pixel/themepicker
+    packages/apps/ThemePicker
 )
 
 patch_for() { echo "$PATCHES/$(echo "$1" | tr '/' '_').patch"; }
@@ -113,7 +164,7 @@ if [ "$MODE" = regen ]; then
         [ -d "$TREE/$p/.git" ] || continue
         out="$(patch_for "$p")"
         # New files matter as much as edits: several bring-up fixes add whole
-        # files (audio legacy impls, avium rc/xml, shim sources). Plain
+        # files (audio legacy impls, uwu rc/xml, shim sources). Plain
         # `git diff` ignores untracked paths, so a tree that only ever gained
         # files would export an empty patch and silently lose them on the next
         # `repo sync`. Stage intent-to-add first so they show up as additions.

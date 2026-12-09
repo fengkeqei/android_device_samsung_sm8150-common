@@ -1,4 +1,4 @@
-# Avium beyond1q: custom dtboimage makefile.
+# Uwu beyond1q: custom dtboimage makefile.
 #
 # Why this exists
 # ---------------

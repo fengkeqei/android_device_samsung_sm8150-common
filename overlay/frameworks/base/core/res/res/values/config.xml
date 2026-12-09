@@ -921,6 +921,12 @@
          May be less than the minimum allowed brightness setting
          that can be set by the user. -->
     <integer name="config_screenBrightnessDoze">10</integer>
+    <!-- AOSP's DisplayDeviceConfig prefers the float resource and defaults it to
+         0.0, which drives the panel to its minimum backlight (~2.7 nits) in
+         doze: at that luminance the AMOLED crushes everything but red and the
+         AOD wallpaper looks washed out / overexposed. 0.10 lands around
+         8-9 nits, still dim but inside a linear region where colors survive. -->
+    <item name="config_screenBrightnessDozeFloat" format="float" type="dimen">0.10</item>
 
     <!-- If true, the display will be shifted around in ambient mode. -->
     <bool name="config_enableBurnInProtection">true</bool>
@@ -995,4 +1001,18 @@
     </string-array>
     <bool name="config_pinnerCameraApp">true</bool>
     <bool name="config_pinnerHomeApp">true</bool>
+
+    <!-- VoLTE uplink. The IMS here is a userspace stack (krazey ImsStack +
+         ImsMedia), so the AP captures the microphone and encodes AMR-WB itself.
+         Samsung audio HALs only keep the microphone on the AP path while the
+         platform is in MODE_IN_COMMUNICATION; in MODE_IN_CALL the record is
+         routed to the modem side and delivers all-zero PCM (the Note FE VoLTE
+         project documents the same table on Exynos: IN_COMMUNICATION with the
+         app as mode owner gives non-zero capture, IN_CALL gives allZero=true).
+         Setting this bool makes ImsPhoneConnection mark IMS calls as VoIP so
+         Telecom enters VoipCallFocusState and calls setMode(IN_COMMUNICATION).
+         See also device/samsung/sm8150-common/privapp-permissions, which grants
+         imsmedia CAPTURE_AUDIO_OUTPUT so the capture also survives the
+         concurrent-recording policy. -->
+    <bool name="config_use_voip_mode_for_ims">true</bool>
 </resources>

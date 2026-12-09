@@ -1,0 +1,17 @@
+<manifest version="1.0" type="device">
+    <!-- Samsung's stock hostapd blob registers the HIDL IHostapd
+         interfaces. The framework's HostapdHal prefers AIDL when declared and
+         otherwise falls back to HostapdHalHidlImp, so this fragment is what
+         selects the Samsung implementation that can force 802.11ax SoftAP. -->
+    <hal format="hidl">
+        <name>android.hardware.wifi.hostapd</name>
+        <transport>hwbinder</transport>
+        <version>1.0</version>
+        <version>1.1</version>
+        <version>1.2</version>
+        <interface>
+            <name>IHostapd</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+</manifest>

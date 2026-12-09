@@ -1,5 +1,5 @@
 diff --git a/generic/vendor/common/cnd.te b/generic/vendor/common/cnd.te
-index 13d152110..318b86af3 100644
+index 13d1521..318b86a 100644
 --- a/generic/vendor/common/cnd.te
 +++ b/generic/vendor/common/cnd.te
 @@ -33,7 +33,7 @@ init_daemon_domain(vendor_cnd)
@@ -12,7 +12,7 @@ index 13d152110..318b86af3 100644
  allow vendor_cnd wpa_data_file:sock_file create_file_perms;
  
 diff --git a/generic/vendor/common/file.te b/generic/vendor/common/file.te
-index 6197110ad..9d98d0800 100644
+index 6197110..9d98d08 100644
 --- a/generic/vendor/common/file.te
 +++ b/generic/vendor/common/file.te
 @@ -25,17 +25,17 @@
@@ -46,7 +46,7 @@ index 6197110ad..9d98d0800 100644
  type vendor_mbn_data_file, file_type, data_file_type;
  type vendor_firmware_data_file, file_type, data_file_type;
 diff --git a/generic/vendor/common/file_contexts b/generic/vendor/common/file_contexts
-index 8e609b799..1b56be039 100644
+index 8e609b7..1b56be0 100644
 --- a/generic/vendor/common/file_contexts
 +++ b/generic/vendor/common/file_contexts
 @@ -37,7 +37,6 @@
@@ -66,7 +66,7 @@ index 8e609b799..1b56be039 100644
  /data/vendor/ssrdump(/.*)?             u:object_r:vendor_ramdump_vendor_data_file:s0
  /data/vendor/pddump(/.*)?              u:object_r:vendor_pddump_data_file:s0
 diff --git a/generic/vendor/common/genfs_contexts b/generic/vendor/common/genfs_contexts
-index a08964baa..d41d37a0d 100644
+index a08964b..d41d37a 100644
 --- a/generic/vendor/common/genfs_contexts
 +++ b/generic/vendor/common/genfs_contexts
 @@ -123,7 +123,6 @@ genfscon sysfs /class/kgsl/kgsl-3d0/perfcounter                                u
@@ -78,7 +78,7 @@ index a08964baa..d41d37a0d 100644
  
  genfscon sysfs /devices/soc/soc:hbtp/secure_touch                           u:object_r:vendor_hbtp_kernel_sysfs:s0
 diff --git a/generic/vendor/common/hal_audio_default.te b/generic/vendor/common/hal_audio_default.te
-index 5eb6c1560..1f96d696e 100644
+index 5eb6c15..1f96d69 100644
 --- a/generic/vendor/common/hal_audio_default.te
 +++ b/generic/vendor/common/hal_audio_default.te
 @@ -38,7 +38,7 @@ allow hal_audio_default mnt_vendor_file:dir search;
@@ -91,7 +91,7 @@ index 5eb6c1560..1f96d696e 100644
  # Allow hal_audio to read soundcard state under /proc/asound
  allow hal_audio vendor_proc_audiod:file r_file_perms;
 diff --git a/generic/vendor/common/hal_telephony.te b/generic/vendor/common/hal_telephony.te
-index 62cab2e2c..a5570bbcc 100644
+index 62cab2e..a5570bb 100644
 --- a/generic/vendor/common/hal_telephony.te
 +++ b/generic/vendor/common/hal_telephony.te
 @@ -25,7 +25,12 @@
@@ -109,7 +109,7 @@ index 62cab2e2c..a5570bbcc 100644
  # Allow Telephony AIDL Service
  hal_attribute_service(hal_telephony, vendor_hal_telephony_service)
 diff --git a/generic/vendor/common/property.te b/generic/vendor/common/property.te
-index 22c9b8a4e..2b1ae09e7 100644
+index 22c9b8a..2b1ae09 100644
 --- a/generic/vendor/common/property.te
 +++ b/generic/vendor/common/property.te
 @@ -34,6 +34,7 @@ vendor_restricted_prop(vendor_cnd_prop);
@@ -137,7 +137,7 @@ index 22c9b8a4e..2b1ae09e7 100644
  #qdcmss property
  vendor_internal_prop(vendor_qdcmss_prop);
 diff --git a/generic/vendor/common/property_contexts b/generic/vendor/common/property_contexts
-index 75a6d8b64..16016354a 100644
+index 75a6d8b..1601635 100644
 --- a/generic/vendor/common/property_contexts
 +++ b/generic/vendor/common/property_contexts
 @@ -70,10 +70,7 @@ vendor.wlan.driver.version       u:object_r:vendor_wifi_version:s0
@@ -160,7 +160,7 @@ index 75a6d8b64..16016354a 100644
  #keymaster strongbox service
  vendor.keymaster.strongbox.version u:object_r:vendor_km_strongbox_version_prop:s0
 diff --git a/qva/vendor/common/file_contexts b/qva/vendor/common/file_contexts
-index 0618a96f3..63da26e88 100644
+index a4b92a5..1ab4d91 100644
 --- a/qva/vendor/common/file_contexts
 +++ b/qva/vendor/common/file_contexts
 @@ -58,7 +58,6 @@
@@ -180,7 +180,7 @@ index 0618a96f3..63da26e88 100644
  /data/vendor/wifi/wigig_sockets(/.*)?                               u:object_r:vendor_wifi_vendor_wpa_socket:s0
  /data/vendor/wifi/wigig_sockets/wpa_ctrl.*                          u:object_r:vendor_wifi_vendor_wpa_socket:s0
 diff --git a/qva/vendor/common/fstman.te b/qva/vendor/common/fstman.te
-index 02e69f23f..901872311 100644
+index 02e69f2..9018723 100644
 --- a/qva/vendor/common/fstman.te
 +++ b/qva/vendor/common/fstman.te
 @@ -70,7 +70,7 @@ allow vendor_fstman vendor_wifi_vendor_data_file:file create_file_perms;
@@ -193,7 +193,7 @@ index 02e69f23f..901872311 100644
  allow vendor_fstman vendor_wifi_vendor_wpa_socket:dir rw_dir_perms;
  allow vendor_fstman vendor_wifi_vendor_wpa_socket:sock_file create_file_perms;
 diff --git a/qva/vendor/common/hal_vibrator.te b/qva/vendor/common/hal_vibrator.te
-index 644be03a9..416f4b22b 100644
+index 644be03..416f4b2 100644
 --- a/qva/vendor/common/hal_vibrator.te
 +++ b/qva/vendor/common/hal_vibrator.te
 @@ -28,4 +28,9 @@
@@ -208,7 +208,7 @@ index 644be03a9..416f4b22b 100644
 +# HAL process exists on this device.
 +# use_libsoc_helper(hal_vibrator);
 diff --git a/qva/vendor/common/hal_wifi_supplicant.te b/qva/vendor/common/hal_wifi_supplicant.te
-index 44fdd8e5e..84cb03d72 100644
+index 44fdd8e..84cb03d 100644
 --- a/qva/vendor/common/hal_wifi_supplicant.te
 +++ b/qva/vendor/common/hal_wifi_supplicant.te
 @@ -34,11 +34,11 @@ allow hal_wifi_supplicant_default self:qipcrtr_socket create_socket_perms_no_ioc
@@ -229,7 +229,7 @@ index 44fdd8e5e..84cb03d72 100644
  allow hal_wifi_supplicant_default hal_wifi_hwservice:hwservice_manager find;
  allow hal_wifi_supplicant_default vendor_tombstone_data_file:dir { open read search };
 diff --git a/qva/vendor/common/mutualex.te b/qva/vendor/common/mutualex.te
-index b72525836..0129cec02 100644
+index b725258..0129cec 100644
 --- a/qva/vendor/common/mutualex.te
 +++ b/qva/vendor/common/mutualex.te
 @@ -42,7 +42,7 @@ allow vendor_mutualex vendor_wifi_vendor_data_file:dir r_dir_perms;
@@ -242,7 +242,7 @@ index b72525836..0129cec02 100644
  allow vendor_mutualex wpa_data_file:sock_file create_file_perms;
  
 diff --git a/qva/vendor/common/ssgtzd.te b/qva/vendor/common/ssgtzd.te
-index 2689f7a98..d316f436c 100644
+index 2689f7a..d316f43 100644
 --- a/qva/vendor/common/ssgtzd.te
 +++ b/qva/vendor/common/ssgtzd.te
 @@ -26,8 +26,8 @@
@@ -257,7 +257,7 @@ index 2689f7a98..d316f436c 100644
  init_daemon_domain(vendor_ssgtzd)
  
 diff --git a/qva/vendor/common/wigighalsvc.te b/qva/vendor/common/wigighalsvc.te
-index e48ccd711..b24617f9d 100644
+index e48ccd7..b24617f 100644
 --- a/qva/vendor/common/wigighalsvc.te
 +++ b/qva/vendor/common/wigighalsvc.te
 @@ -54,7 +54,7 @@ allow vendor_hal_wigig hostapd_data_file:dir rw_dir_perms;

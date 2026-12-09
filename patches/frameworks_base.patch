@@ -1,8 +1,90 @@
+diff --git a/core/java/android/app/ActivityManager.java b/core/java/android/app/ActivityManager.java
+index 6197519c1..ef2d50aa8 100644
+--- a/core/java/android/app/ActivityManager.java
++++ b/core/java/android/app/ActivityManager.java
+@@ -2996,6 +2996,13 @@ public class ActivityManager {
+                 return new RunningTaskInfo[size];
+             }
+         };
++        /**
++         * @hide beyond1q Samsung compatibility: the stock SamsungCamera app calls this
++         * on RunningTaskInfo. AOSP has no freeform task flag, so report false.
++         */
++        public boolean semIsFreeform() {
++            return false;
++        }
+     }
+ 
+     /**
+diff --git a/core/java/android/app/KeyguardManager.java b/core/java/android/app/KeyguardManager.java
+index 3389aabe1..a7c4d59b5 100644
+--- a/core/java/android/app/KeyguardManager.java
++++ b/core/java/android/app/KeyguardManager.java
+@@ -1481,4 +1481,8 @@ public class KeyguardManager {
+             }
+         }
+     }
++    /** @hide beyond1q Samsung compatibility: no post-unlock pending intent support. */
++    public void semSetPendingIntentAfterUnlock(android.app.PendingIntent pendingIntent,
++            android.content.Intent fillInIntent) {
++    }
+ }
+diff --git a/core/java/android/app/Notification.java b/core/java/android/app/Notification.java
+index 109ad5bf2..08965a37a 100644
+--- a/core/java/android/app/Notification.java
++++ b/core/java/android/app/Notification.java
+@@ -16967,4 +16967,10 @@ public class Notification implements Parcelable
+             return mRippleAlpha;
+         }
+     }
++    /**
++     * @hide beyond1q Samsung compatibility: Samsung's notification priority hint,
++     * read by the stock SamsungCamera APK. Unused by this platform, kept in sync by
++     * the app itself.
++     */
++    public int semPriority;
+ }
+diff --git a/core/java/android/app/SemStatusBarManager.java b/core/java/android/app/SemStatusBarManager.java
+new file mode 100644
+index 000000000..1070cafe3
+--- /dev/null
++++ b/core/java/android/app/SemStatusBarManager.java
+@@ -0,0 +1,30 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package android.app;
++
++/**
++ * beyond1q: Samsung's status bar manager stub, needed by the stock SamsungCamera
++ * APK port (it calls collapsePanels() from the Camera activity). This port has
++ * no Samsung status bar service, so the class exists only to satisfy the app's
++ * class references; the platform never returns an instance of it.
++ *
++ * @hide
++ */
++public class SemStatusBarManager {
++    public void collapsePanels() {
++    }
++}
 diff --git a/core/java/android/app/SystemServiceRegistry.java b/core/java/android/app/SystemServiceRegistry.java
-index 525923ef12bf..31a0948e7ed5 100644
+index 60a938d70..8e32cfcef 100644
 --- a/core/java/android/app/SystemServiceRegistry.java
 +++ b/core/java/android/app/SystemServiceRegistry.java
-@@ -2122,6 +2122,14 @@ public final class SystemServiceRegistry {
+@@ -2108,6 +2108,14 @@ public final class SystemServiceRegistry {
                      return null;
                  }
              }
@@ -17,7 +99,7 @@ index 525923ef12bf..31a0948e7ed5 100644
              Slog.wtf(TAG, "Manager wrapper not available: " + name);
              return null;
          }
-@@ -2653,6 +2661,20 @@ public final class SystemServiceRegistry {
+@@ -2639,6 +2647,20 @@ public final class SystemServiceRegistry {
      /** @hide */
      @RavenwoodKeepWholeClass
      public static void onServiceNotFound(ServiceNotFoundException e) {
@@ -38,8 +120,1000 @@ index 525923ef12bf..31a0948e7ed5 100644
          // We're mostly interested in tracking down long-lived core system
          // components that might stumble if they obtain bad references; just
          // emit a tidy log message for normal apps
+diff --git a/core/java/android/content/pm/PackageManager.java b/core/java/android/content/pm/PackageManager.java
+index b7450817b..83024b420 100644
+--- a/core/java/android/content/pm/PackageManager.java
++++ b/core/java/android/content/pm/PackageManager.java
+@@ -12159,4 +12159,9 @@ public abstract class PackageManager {
+     public static int maybeGetSdkFeatureIndex(String featureName) {
+         return com.android.internal.pm.SystemFeaturesMetadata.maybeGetSdkFeatureIndex(featureName);
+     }
++    /** @hide beyond1q Samsung compatibility: no per-user override, use the caller's user. */
++    public PackageInfo semGetPackageInfoAsUser(String packageName, int flags, int userId)
++            throws NameNotFoundException {
++        return getPackageInfo(packageName, flags);
++    }
+ }
+diff --git a/core/java/android/content/res/Configuration.java b/core/java/android/content/res/Configuration.java
+index 044e3ed7a..2e0d16838 100644
+--- a/core/java/android/content/res/Configuration.java
++++ b/core/java/android/content/res/Configuration.java
+@@ -3035,4 +3035,10 @@ public final class Configuration implements Parcelable, Comparable<Configuration
+         // For persistence, we don't care about assetsSeq and WindowConfiguration, so do not read it
+         // out.
+     }
++    /**
++     * @hide beyond1q Samsung compatibility: Samsung's desktop-mode flag, read by the
++     * stock SamsungCamera APK. 0 means "not in desktop mode", which is always the
++     * case on this port.
++     */
++    public int semDesktopModeEnabled;
+ }
+diff --git a/core/java/android/hardware/camera2/CameraCharacteristics.java b/core/java/android/hardware/camera2/CameraCharacteristics.java
+index 267b2c90d..480019c8e 100644
+--- a/core/java/android/hardware/camera2/CameraCharacteristics.java
++++ b/core/java/android/hardware/camera2/CameraCharacteristics.java
+@@ -6405,4 +6405,20 @@ public final class CameraCharacteristics extends CameraMetadata<CameraCharacteri
+     /*~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~
+      * End generated code
+      *~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~@~O@*/
++    /**
++     * @hide beyond1q Samsung compatibility: the stock camera asks which Samsung vendor
++     * keys are available for a characteristics/session/reprojection triple. The key
++     * passed in points at an int[] of (vendor) tag ids, exactly like the AOSP
++     * REQUEST_AVAILABLE_SESSION_KEYS handling in getAvailableSessionKeys(), so reuse
++     * the same key-list builder.
++     */
++    public java.util.List semGetAvailableSamsungKeyList(java.lang.Class type,
++            java.lang.Class clazz, Key key) {
++        // The Key is raw at this call site, so get() needs an explicit cast.
++        Object tags = get(key);
++        if (!(tags instanceof int[])) {
++            return null;
++        }
++        return getAvailableKeyList(type, clazz, (int[]) tags, /*includeSynthetic*/ false);
++    }
+ }
+diff --git a/core/java/android/hardware/camera2/params/OutputConfiguration.java b/core/java/android/hardware/camera2/params/OutputConfiguration.java
+index e27eb1800..6c7794322 100644
+--- a/core/java/android/hardware/camera2/params/OutputConfiguration.java
++++ b/core/java/android/hardware/camera2/params/OutputConfiguration.java
+@@ -2062,4 +2062,15 @@ public final class OutputConfiguration implements Parcelable {
+     private boolean mIsReadoutSensorTimestampBase;
+     // The usage flags. Only set for instances created for ImageReader without specifying surface.
+     private long mUsage;
++    /** @hide beyond1q Samsung compatibility (surface group + mirror mode variant). */
++    public static OutputConfiguration semCreateOutputConfiguration(int surfaceGroupId,
++            android.view.Surface surface, int mirrorMode, int timestampBase) {
++        return new OutputConfiguration(surfaceGroupId, surface);
++    }
++
++    /** @hide beyond1q Samsung compatibility (surface size + class variant). */
++    public static OutputConfiguration semCreateOutputConfiguration(android.util.Size size,
++            java.lang.Class klass, int format) {
++        return new OutputConfiguration(size, (Class) klass);
++    }
+ }
+diff --git a/core/java/android/hardware/display/DisplayManager.java b/core/java/android/hardware/display/DisplayManager.java
+index 16e912a1a..a5968e40b 100644
+--- a/core/java/android/hardware/display/DisplayManager.java
++++ b/core/java/android/hardware/display/DisplayManager.java
+@@ -2357,4 +2357,8 @@ public final class DisplayManager {
+             }
+         }
+     }
++    /** @hide beyond1q Samsung compatibility: no Wi-Fi display status on this port. */
++    public SemWifiDisplayStatus semGetWifiDisplayStatus() {
++        return null;
++    }
+ }
+diff --git a/core/java/android/hardware/display/SemWifiDisplayStatus.java b/core/java/android/hardware/display/SemWifiDisplayStatus.java
+new file mode 100644
+index 000000000..d4f0f42f6
+--- /dev/null
++++ b/core/java/android/hardware/display/SemWifiDisplayStatus.java
+@@ -0,0 +1,31 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package android.hardware.display;
++
++/**
++ * beyond1q: Samsung's Wi-Fi display status holder, needed by the stock
++ * SamsungCamera APK port. This port has no Samsung Wi-Fi display stack, so
++ * DisplayManager.semGetWifiDisplayStatus() returns null and this class exists to
++ * satisfy the app's class references.
++ *
++ * @hide
++ */
++public class SemWifiDisplayStatus {
++    public int getActiveDisplayState() {
++        return 0;
++    }
++}
+diff --git a/core/java/android/os/Build.java b/core/java/android/os/Build.java
+index e5072e3f7..821c0c44e 100644
+--- a/core/java/android/os/Build.java
++++ b/core/java/android/os/Build.java
+@@ -495,6 +495,22 @@ public class Build {
+          */
+         public static final String CODENAME = getString("ro.build.version.codename");
+ 
++        /**
++         * Samsung One UI platform version.
++         *
++         * <p>Not part of AOSP, but the ported Samsung applications (the stock
++         * camera and its FilterProvider in particular) read this field
++         * directly. Report the One UI 4 / Android 12 platform the blobs ship
++         * from so their feature gates keep the behaviour they were built for.
++         *
++         * <p>Deliberately hidden: it is a vendor compatibility surface, not
++         * part of the public SDK (apps link against it at runtime from
++         * framework.jar, which keeps hidden fields).
++         *
++         * @hide
++         */
++        public static final int SEM_PLATFORM_INT = 120000;
++
+         /**
+          * All known codenames that are present in {@link VERSION_CODES}.
+          *
+diff --git a/core/java/android/os/Debug.java b/core/java/android/os/Debug.java
+index 8ee45d41d..3907a3f15 100644
+--- a/core/java/android/os/Debug.java
++++ b/core/java/android/os/Debug.java
+@@ -2914,4 +2914,12 @@ public final class Debug
+      */
+     public static native long getKernelCmaUsageKb();
+ 
++    /**
++     * @hide beyond1q Samsung compatibility: SamsungCamera checks this during static
++     * init (Util.<clinit>). Report a production build so the app keeps its normal
++     * feature set instead of the engineering-only one.
++     */
++    public static boolean semIsProductDev() {
++        return false;
++    }
+ }
+diff --git a/core/java/android/os/PowerManager.java b/core/java/android/os/PowerManager.java
+index b5c37d2d1..858e76ab4 100644
+--- a/core/java/android/os/PowerManager.java
++++ b/core/java/android/os/PowerManager.java
+@@ -4622,4 +4622,21 @@ public final class PowerManager {
+     public static void invalidateIsInteractiveCaches() {
+         PropertyInvalidatedCache.invalidateCache(MODULE_SYSTEM, CACHE_KEY_IS_INTERACTIVE_API);
+     }
++    /** @hide beyond1q Samsung compatibility. */
++    public void semGoToSleep(long time) {
++        goToSleep(time);
++    }
++
++    /** @hide beyond1q Samsung compatibility: no Samsung auto-brightness limits. */
++    public void semSetAutoBrightnessLimit(float min, float max) {
++    }
++
++    /** @hide beyond1q Samsung compatibility. */
++    public void semSetLcdFlashModeEnabled(boolean enabled, android.os.IBinder binder) {
++    }
++
++    /** @hide beyond1q Samsung compatibility. */
++    public void semWakeUp(long time, int reason, String details) {
++        wakeUp(time, reason, details);
++    }
+ }
+diff --git a/core/java/android/os/SemSystemProperties.java b/core/java/android/os/SemSystemProperties.java
+new file mode 100644
+index 000000000..53d6219f4
+--- /dev/null
++++ b/core/java/android/os/SemSystemProperties.java
+@@ -0,0 +1,98 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package android.os;
++
++/**
++ * beyond1q: Samsung's static property helper, needed by the stock SamsungCamera
++ * APK port. Samsung's own implementation is a thin wrapper over
++ * {@link SystemProperties}; this one is the same, plus fallbacks for the Samsung
++ * build fingerprints that do not exist on an AOSP product.
++ *
++ * SamsungCamera's Util/DeviceFeature static initialisers call
++ * {@code SemSystemProperties.getInt("ro.build.version.oneui", 0)} and throw
++ *   IllegalArgumentException: get : argument is invalid - 0
++ * in OneUiVersion.get() when it reads 0, before any UI exists. The fallbacks
++ * below report the version the app shipped with: One UI 4.1 (40100) on
++ * Android 12 (SEP 120200).
++ *
++ * @hide
++ */
++public class SemSystemProperties {
++    private SemSystemProperties() {
++    }
++
++    private static String samsungFallback(String key) {
++        switch (key) {
++            case "ro.build.version.oneui":
++                return "40100";
++            case "ro.build.version.sep":
++                return "120200";
++            default:
++                return null;
++        }
++    }
++
++    public static String get(String key) {
++        return get(key, "");
++    }
++
++    public static String get(String key, String def) {
++        String value = SystemProperties.get(key);
++        if (value != null && !value.isEmpty()) {
++            return value;
++        }
++        String fallback = samsungFallback(key);
++        return fallback != null ? fallback : def;
++    }
++
++    public static int getInt(String key, int def) {
++        int value = SystemProperties.getInt(key, 0);
++        if (value != 0) {
++            return value;
++        }
++        String fallback = samsungFallback(key);
++        if (fallback != null) {
++            try {
++                return Integer.parseInt(fallback);
++            } catch (NumberFormatException ignored) {
++                // keep def
++            }
++        }
++        return def;
++    }
++
++    public static boolean getBoolean(String key, boolean def) {
++        String value = SystemProperties.get(key);
++        if (value != null && !value.isEmpty()) {
++            return SystemProperties.getBoolean(key, def);
++        }
++        String fallback = samsungFallback(key);
++        if (fallback != null) {
++            return Boolean.parseBoolean(fallback);
++        }
++        return def;
++    }
++
++    /** Samsung helper the camera uses to decide on its China feature set. */
++    public static String getCountryCode() {
++        return get("ro.csc.country_code", "CN");
++    }
++
++    public static String getCountryIso() {
++        return get("ro.csc.countryiso_code", "CN");
++    }
++}
+diff --git a/core/java/android/os/UserHandle.java b/core/java/android/os/UserHandle.java
+index 44b52cf88..4eee39ba5 100644
+--- a/core/java/android/os/UserHandle.java
++++ b/core/java/android/os/UserHandle.java
+@@ -691,4 +691,8 @@ public final class UserHandle implements Parcelable {
+     public UserHandle(Parcel in) {
+         mHandle = in.readInt(); // Keep this and createFromParcel() in sync.
+     }
++    /** @hide beyond1q Samsung compatibility: same value as myUserId(). */
++    public static int semGetMyUserId() {
++        return android.os.Process.myUid() / 100000;
++    }
+ }
+diff --git a/core/java/android/os/VibrationEffect.java b/core/java/android/os/VibrationEffect.java
+index f4d1f9de8..a566ff74b 100644
+--- a/core/java/android/os/VibrationEffect.java
++++ b/core/java/android/os/VibrationEffect.java
+@@ -197,6 +197,19 @@ public abstract class VibrationEffect implements Parcelable {
+      *
+      * @return The desired effect.
+      */
++    /**
++     * @hide beyond1q Samsung compatibility: the stock SamsungCamera APK calls this
++     * when it fires its shutter feedback. Samsung's variant adds a magnitude class
++     * to a one-shot/timing pair; this port only has AOSP effects, so map it onto a
++     * one-shot effect with the requested duration and amplitude.
++     */
++    public static VibrationEffect semCreateWaveform(int timings, int amplitudes,
++            SemMagnitudeType magnitudeType) {
++        int durationMs = timings > 0 ? timings : 10;
++        int amplitude = (amplitudes >= 1 && amplitudes <= 255) ? amplitudes : DEFAULT_AMPLITUDE;
++        return createOneShot(durationMs, amplitude);
++    }
++
+     public static VibrationEffect createOneShot(long milliseconds, int amplitude) {
+         if (amplitude == 0) {
+             throw new IllegalArgumentException(
+@@ -2524,4 +2537,20 @@ public abstract class VibrationEffect implements Parcelable {
+                     return new VibrationEffect[size];
+                 }
+             };
++
++    /**
++     * @hide beyond1q Samsung compatibility: Samsung's nested magnitude classifier
++     * for {@link #semCreateWaveform(int, int, SemMagnitudeType)}. AOSP has no
++     * equivalent; the constants exist so the compiled app can load and reference
++     * them.
++     */
++    public static final class SemMagnitudeType {
++        public static final SemMagnitudeType TYPE_TOUCH = new SemMagnitudeType();
++        public static final SemMagnitudeType TYPE_NOTIFICATION = new SemMagnitudeType();
++        public static final SemMagnitudeType TYPE_ALARM = new SemMagnitudeType();
++        public static final SemMagnitudeType TYPE_CALL = new SemMagnitudeType();
++
++        private SemMagnitudeType() {
++        }
++    }
+ }
+diff --git a/core/java/android/os/Vibrator.java b/core/java/android/os/Vibrator.java
+index 7bac9d855..0abd033ba 100644
+--- a/core/java/android/os/Vibrator.java
++++ b/core/java/android/os/Vibrator.java
+@@ -960,4 +960,8 @@ public abstract class Vibrator {
+         Log.w(TAG, "startVendorSession is not supported");
+         executor.execute(() -> callback.onFinished(VendorVibrationSession.STATUS_UNSUPPORTED));
+     }
++    /** @hide beyond1q Samsung compatibility: 0 means "standard vibrator". */
++    public int semGetSupportedVibrationType() {
++        return 0;
++    }
+ }
+diff --git a/core/java/android/os/storage/StorageVolume.java b/core/java/android/os/storage/StorageVolume.java
+index 0ca6886d6..9d5bbd36d 100644
+--- a/core/java/android/os/storage/StorageVolume.java
++++ b/core/java/android/os/storage/StorageVolume.java
+@@ -643,4 +643,9 @@ public final class StorageVolume implements Parcelable {
+         }
+     }
+ 
++    /** @hide beyond1q Samsung compatibility. */
++    public String semGetPath() {
++        java.io.File dir = getDirectory();
++        return dir != null ? dir.getAbsolutePath() : null;
++    }
+ }
+diff --git a/core/java/android/view/HapticFeedbackConstants.java b/core/java/android/view/HapticFeedbackConstants.java
+index 0f0ea39ca..38ec2d450 100644
+--- a/core/java/android/view/HapticFeedbackConstants.java
++++ b/core/java/android/view/HapticFeedbackConstants.java
+@@ -325,4 +325,8 @@ public class HapticFeedbackConstants {
+      * @hide
+      */
+     public static final int PRIVATE_FLAG_APPLY_INPUT_METHOD_SETTINGS = 0x0001;
++    /** @hide beyond1q Samsung compatibility: Samsung indices equal AOSP constants. */
++    public static int semGetVibrationIndex(int effect) {
++        return effect;
++    }
+ }
+diff --git a/core/java/android/view/SurfaceView.java b/core/java/android/view/SurfaceView.java
+index 49a7da2d8..9eb9a0d48 100644
+--- a/core/java/android/view/SurfaceView.java
++++ b/core/java/android/view/SurfaceView.java
+@@ -2507,4 +2507,7 @@ public class SurfaceView extends View implements ViewRootImpl.SurfaceChangedCall
+     public CharSequence getAccessibilityClassName() {
+         return SurfaceView.class.getName();
+     }
++    /** @hide beyond1q Samsung compatibility. */
++    public void semResetRenderNodePosition() {
++    }
+ }
+diff --git a/core/java/android/view/View.java b/core/java/android/view/View.java
+index ef480e197..e170ec970 100644
+--- a/core/java/android/view/View.java
++++ b/core/java/android/view/View.java
+@@ -34901,4 +34901,16 @@ public class View implements Drawable.Callback, KeyEvent.Callback,
+         return frameRate;
+     }
+ 
++    /** @hide beyond1q Samsung compatibility: Samsung alias for requestAccessibilityFocus(). */
++    public boolean semRequestAccessibilityFocus() {
++        return requestAccessibilityFocus();
++    }
++
++    /** @hide beyond1q Samsung compatibility: no rounded-corner theming support. */
++    public void semSetRoundedCornerColor(int position, int color) {
++    }
++
++    /** @hide beyond1q Samsung compatibility: no rounded-corner theming support. */
++    public void semSetRoundedCorners(int corners) {
++    }
+ }
+diff --git a/core/java/android/view/WindowManager.java b/core/java/android/view/WindowManager.java
+index 647d50a29..114effeff 100644
+--- a/core/java/android/view/WindowManager.java
++++ b/core/java/android/view/WindowManager.java
+@@ -6230,6 +6230,10 @@ public interface WindowManager extends ViewManager {
+         public boolean isModal() {
+             return (flags & (FLAG_NOT_TOUCH_MODAL | FLAG_NOT_FOCUSABLE)) == 0;
+         }
++        /** @hide beyond1q Samsung compatibility: Samsung extension flags live in the same word. */
++        public void semAddExtensionFlags(int extensionFlags) {
++            this.flags |= extensionFlags;
++        }
+     }
+ 
+     /**
+diff --git a/core/java/android/view/accessibility/AccessibilityManager.java b/core/java/android/view/accessibility/AccessibilityManager.java
+index 3e4bda4ac..19841951a 100644
+--- a/core/java/android/view/accessibility/AccessibilityManager.java
++++ b/core/java/android/view/accessibility/AccessibilityManager.java
+@@ -2743,4 +2743,7 @@ public final class AccessibilityManager {
+             throw re.rethrowFromSystemServer();
+         }
+     }
++    /** @hide beyond1q Samsung compatibility. */
++    public void semUpdateAssitantMenu(android.os.Bundle bundle) {
++    }
+ }
+diff --git a/core/java/android/view/inputmethod/InputMethodManager.java b/core/java/android/view/inputmethod/InputMethodManager.java
+index f460aa956..264836416 100644
+--- a/core/java/android/view/inputmethod/InputMethodManager.java
++++ b/core/java/android/view/inputmethod/InputMethodManager.java
+@@ -5280,4 +5280,8 @@ public final class InputMethodManager {
+         }
+         return new Pair<>(ic, editorInfo);
+     }
++    /** @hide beyond1q Samsung compatibility. */
++    public boolean semIsInputMethodShown() {
++        return false;
++    }
+ }
+diff --git a/core/java/android/widget/ImageButton.java b/core/java/android/widget/ImageButton.java
+index b3d084edd..332c33453 100644
+--- a/core/java/android/widget/ImageButton.java
++++ b/core/java/android/widget/ImageButton.java
+@@ -115,4 +115,12 @@ public class ImageButton extends ImageView {
+         }
+         return super.onResolvePointerIcon(event, pointerIndex);
+     }
++    /** @hide beyond1q Samsung compatibility: Samsung alias for requestAccessibilityFocus(). */
++    public boolean semRequestAccessibilityFocus() {
++        return requestAccessibilityFocus();
++    }
++
++    /** @hide beyond1q Samsung compatibility: AOSP ImageButton has no hover popup. */
++    public void semSetHoverPopupType(int type) {
++    }
+ }
+diff --git a/core/java/android/widget/SeekBar.java b/core/java/android/widget/SeekBar.java
+index 201cab1c8..cecabd60e 100644
+--- a/core/java/android/widget/SeekBar.java
++++ b/core/java/android/widget/SeekBar.java
+@@ -142,4 +142,8 @@ public class SeekBar extends AbsSeekBar {
+             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS);
+         }
+     }
++    /** @hide beyond1q Samsung compatibility: Samsung alias for requestAccessibilityFocus(). */
++    public boolean semRequestAccessibilityFocus() {
++        return requestAccessibilityFocus();
++    }
+ }
+diff --git a/core/java/android/widget/TextView.java b/core/java/android/widget/TextView.java
+index 0589afd11..5f0c2b48a 100644
+--- a/core/java/android/widget/TextView.java
++++ b/core/java/android/widget/TextView.java
+@@ -16752,4 +16752,13 @@ public class TextView extends View implements ViewTreeObserver.OnPreDrawListener
+         }
+         requestsCollector.accept(requestBuilder.build());
+     }
++    /** @hide beyond1q Samsung compatibility: Samsung alias for clearAccessibilityFocus(). */
++    public void semClearAccessibilityFocus() {
++        clearAccessibilityFocus();
++    }
++
++    /** @hide beyond1q Samsung compatibility: Samsung alias for requestAccessibilityFocus(). */
++    public boolean semRequestAccessibilityFocus() {
++        return requestAccessibilityFocus();
++    }
+ }
+diff --git a/core/java/com/android/internal/policy/PhoneWindow.java b/core/java/com/android/internal/policy/PhoneWindow.java
+index 58dee96cd..42cd0930d 100644
+--- a/core/java/com/android/internal/policy/PhoneWindow.java
++++ b/core/java/com/android/internal/policy/PhoneWindow.java
+@@ -165,6 +165,19 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
+                         insets.inset(insetsToApply).consumeSystemWindowInsets());
+             };
+ 
++    /**
++     * Same as {@link #sDefaultContentInsetsApplier}, but also insets apps that still use the
++     * legacy {@code SYSTEM_UI_FLAG_LAYOUT_*} flags. Used for pre-35 apps whose window is forced
++     * edge-to-edge: they expect the system to keep their controls below the status bar even
++     * though they never migrated to the WindowInsets APIs.
++     */
++    private static final OnContentApplyWindowInsetsListener sCompatContentInsetsApplier =
++            (view, insets) -> {
++                Insets insetsToApply = insets.getSystemWindowInsets();
++                return new Pair<>(insetsToApply,
++                        insets.inset(insetsToApply).consumeSystemWindowInsets());
++            };
++
+     /* If true, shadows drawn around the window will be rendered by the system compositor. If
+      * false, shadows will be drawn by the client by setting an elevation on the root view and
+      * the contents will be inset by the shadow radius. */
+@@ -391,6 +404,9 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
+ 
+     boolean mEdgeToEdgeEnforced;
+ 
++    /** True when the compat inset applier is used for a forced edge-to-edge pre-35 app. */
++    boolean mCompatInsetContent;
++
+     private final ProxyOnBackInvokedDispatcher mProxyOnBackInvokedDispatcher;
+ 
+     static class WindowManagerHolder {
+@@ -458,13 +474,37 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
+      */
+     public static boolean isEdgeToEdgeEnforced(ApplicationInfo info, boolean local,
+             TypedArray windowStyle) {
+-        return !isOptingOutEdgeToEdgeEnforcement(info, local, windowStyle)
+-                && (info.targetSdkVersion >= ENFORCE_EDGE_TO_EDGE_SDK_VERSION
+-                        || (local
+-                                // Calling this doesn't require a permission.
+-                                ? CompatChanges.isChangeEnabled(ENFORCE_EDGE_TO_EDGE)
+-                                // Calling this requires permissions.
+-                                : info.isChangeEnabled(ENFORCE_EDGE_TO_EDGE)));
++        // Avium: keep third-party apps immersive. Ignore the legacy opt-out for
++        // non-system apps so every app gets a transparent status bar instead of
++        // the A12-style black strip. Packages that need their controls kept
++        // below the bar are listed in persist.sys.statusbar_inset_apps and get
++        // a system content inset in generateLayout.
++        if ((info.flags & (ApplicationInfo.FLAG_SYSTEM
++                | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0) {
++            return true;
++        }
++        return !isOptingOutEdgeToEdgeEnforcement(info, local, windowStyle);
++    }
++
++    /**
++     * Whether the package opted into the per-app "fit status bar" compatibility
++     * mode (MIUI-style full-screen switch). Comma-separated package list in
++     * persist.sys.statusbar_inset_apps; empty means transparent immersion.
++     */
++    public static boolean isStatusBarInsetApp(String packageName) {
++        if (packageName == null) {
++            return false;
++        }
++        final String list = SystemProperties.get("persist.sys.statusbar_inset_apps", "");
++        if (list.isEmpty()) {
++            return false;
++        }
++        for (String pkg : list.split(",")) {
++            if (pkg.trim().equals(packageName)) {
++                return true;
++            }
++        }
++        return false;
+     }
+ 
+     /**
+@@ -2541,6 +2581,16 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
+             mStatusBarColor = Color.TRANSPARENT;
+             mNavigationBarDividerColor = Color.TRANSPARENT;
+             // mNavigationBarColor is not reset here because it might be used to draw the scrim.
++            // Avium: MIUI-style per-app full-screen compatibility. Default is
++            // transparent edge-to-edge immersion; packages listed in
++            // persist.sys.statusbar_inset_apps get the system content inset so
++            // their controls stay below the status bar (equivalent to MIUI's
++            // "hide notch / not full screen" per-app switch).
++            if (isStatusBarInsetApp(appInfo.packageName)
++                    && !a.getBoolean(R.styleable.Window_windowIsFloating, false)) {
++                mDecorFitsSystemWindows = true;
++                mCompatInsetContent = true;
++            }
+         }
+         if (CompatChanges.isChangeEnabled(OVERRIDE_LAYOUT_IN_DISPLAY_CUTOUT_MODE)
+                 && !isOptingOutEdgeToEdgeEnforcement(appInfo, true /* local */, a)) {
+@@ -2698,6 +2748,7 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
+             }
+             params.privateFlags |= PRIVATE_FLAG_NO_MOVE_ANIMATION;
+         }
++
+         if (a.getBoolean(
+                 R.styleable.Window_windowNoMoveAnimation,
+                 false)) {
+@@ -4177,7 +4228,7 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
+         ViewRootImpl impl = getViewRootImplOrNull();
+         if (impl != null) {
+             impl.setOnContentApplyWindowInsetsListener(mDecorFitsSystemWindows
+-                    ? sDefaultContentInsetsApplier
++                    ? (mCompatInsetContent ? sCompatContentInsetsApplier : sDefaultContentInsetsApplier)
+                     : null);
+         }
+     }
+diff --git a/core/res/res/xml/power_profile.xml b/core/res/res/xml/power_profile.xml
+index f67ad3f55..9b720adf9 100644
+--- a/core/res/res/xml/power_profile.xml
++++ b/core/res/res/xml/power_profile.xml
+@@ -119,7 +119,7 @@
+   </array>
+ 
+   <!-- This is the battery capacity in mAh (measured at nominal voltage) -->
+-  <item name="battery.capacity">1000</item>
++  <item name="battery.capacity">3300</item>
+ 
+   <!-- Wifi related values. -->
+   <!-- Idle Receive current for wifi radio in mA. 0 by default-->
+diff --git a/data/etc/hiddenapi-package-whitelist.xml b/data/etc/hiddenapi-package-whitelist.xml
+index 98f582401..cda3a8848 100644
+--- a/data/etc/hiddenapi-package-whitelist.xml
++++ b/data/etc/hiddenapi-package-whitelist.xml
+@@ -63,4 +63,10 @@ Do NOT include any apps that are updatable via Play Store!
+   <hidden-api-whitelisted-app package="jp.co.omronsoft.openwnn" />
+   <!-- TODO: Remove NetworkStack whitelisting -->
+   <hidden-api-whitelisted-app package="com.android.networkstack" />
++  <!-- beyond1q: stock Samsung prebuilt APKs (Samsung-signed, not platform; runtime
++       ro.debuggable=0 enforces hidden API). Needed for ported SamsungCamera etc. to
++       reach SemSystemProperties/Debug sem* APIs. -->
++  <hidden-api-whitelisted-app package="com.sec.android.app.camera" />
++  <hidden-api-whitelisted-app package="com.sec.android.gallery3d" />
++  <hidden-api-whitelisted-app package="com.sec.android.app.myfiles" />
+ </config>
+diff --git a/media/java/android/media/AudioAttributes.java b/media/java/android/media/AudioAttributes.java
+index e643ed993..e7932f45e 100644
+--- a/media/java/android/media/AudioAttributes.java
++++ b/media/java/android/media/AudioAttributes.java
+@@ -1378,6 +1378,10 @@ public final class AudioAttributes implements Parcelable {
+             addBundle(testBundle);
+             return this;
+         }
++        /** @hide beyond1q Samsung compatibility: audio tags are a Samsung extension. */
++        public Builder semAddAudioTag(String tag) {
++            return this;
++        }
+     };
+ 
+     @Override
+diff --git a/media/java/android/media/AudioManager.java b/media/java/android/media/AudioManager.java
+index be9132272..da8eea16f 100644
+--- a/media/java/android/media/AudioManager.java
++++ b/media/java/android/media/AudioManager.java
+@@ -10676,4 +10676,23 @@ public class AudioManager {
+             return mHandler;
+         }
+     }
++    /** @hide beyond1q Samsung compatibility: no per-situation volume table. */
++    public float semGetSituationVolume(int situation, int device) {
++        return 0f;
++    }
++
++    /** @hide beyond1q Samsung compatibility: Samsung stream type maps 1:1 to AOSP. */
++    public static int semGetStreamType(int streamType) {
++        return streamType;
++    }
++
++    /** @hide beyond1q Samsung compatibility. */
++    public boolean semIsFmRadioActive() {
++        return false;
++    }
++
++    /** @hide beyond1q Samsung compatibility. */
++    public boolean semIsRecordActive(int source) {
++        return false;
++    }
+ }
+diff --git a/media/java/android/media/AudioRecord.java b/media/java/android/media/AudioRecord.java
+index d28cb3bb9..ca2f57bb1 100644
+--- a/media/java/android/media/AudioRecord.java
++++ b/media/java/android/media/AudioRecord.java
+@@ -1065,6 +1065,10 @@ public class AudioRecord implements AudioRouting, MicrophoneDirection,
+                 throw new UnsupportedOperationException(e.getMessage());
+             }
+         }
++        /** @hide beyond1q Samsung compatibility: concurrency is decided by the audio policy. */
++        public Builder semAllowConcurrentCapture(boolean allow) {
++            return this;
++        }
+     }
+ 
+     /**
+diff --git a/media/java/android/media/MediaExtractor.java b/media/java/android/media/MediaExtractor.java
+index 4e1d47268..b8f785895 100644
+--- a/media/java/android/media/MediaExtractor.java
++++ b/media/java/android/media/MediaExtractor.java
+@@ -846,4 +846,7 @@ public final class MediaExtractor {
+ 
+     }
+ 
++    /** @hide beyond1q Samsung compatibility. */
++    public void semSetRunningMode(int mode) {
++    }
+ }
+diff --git a/media/java/android/media/MediaMetadataRetriever.java b/media/java/android/media/MediaMetadataRetriever.java
+index 1de088103..5efde86ad 100644
+--- a/media/java/android/media/MediaMetadataRetriever.java
++++ b/media/java/android/media/MediaMetadataRetriever.java
+@@ -1404,4 +1404,7 @@ public class MediaMetadataRetriever implements AutoCloseable {
+     public static final int METADATA_KEY_XMP_LENGTH = 42;
+ 
+     // Add more here...
++    /** @hide beyond1q Samsung compatibility. */
++    public void semSetVideoSize(int width, int height, boolean a, boolean b) {
++    }
+ }
+diff --git a/media/java/android/media/MediaRecorder.java b/media/java/android/media/MediaRecorder.java
+index aed4d4957..024d72d49 100644
+--- a/media/java/android/media/MediaRecorder.java
++++ b/media/java/android/media/MediaRecorder.java
+@@ -2141,4 +2141,27 @@ public class MediaRecorder implements AudioRouting,
+         public static final String WIDTH = "android.media.mediarecorder.width";
+ 
+     }
++    /** @hide beyond1q Samsung compatibility. */
++    public void semSetAuthor(int author) {
++    }
++
++    /** @hide beyond1q Samsung compatibility. */
++    public void semSetDurationInterval(int seconds) {
++    }
++
++    /** @hide beyond1q Samsung compatibility. */
++    public void semSetFileSizeInterval(long bytes, int seconds) {
++    }
++
++    /** @hide beyond1q Samsung compatibility. */
++    public void semSetIframeInterval(int seconds) {
++    }
++
++    /** @hide beyond1q Samsung compatibility. */
++    public void semSetRecordingMode(int mode) {
++    }
++
++    /** @hide beyond1q Samsung compatibility. */
++    public void semSetVideoFlip(int flip) {
++    }
+ }
+diff --git a/media/java/android/media/MediaRouter.java b/media/java/android/media/MediaRouter.java
+index 6e0821f9f..81ae19d8f 100644
+--- a/media/java/android/media/MediaRouter.java
++++ b/media/java/android/media/MediaRouter.java
+@@ -2294,6 +2294,15 @@ public class MediaRouter {
+                     ", supportedTypes=" + supportedTypes +
+                     ", presentationDisplay=" + mPresentationDisplay + " }";
+         }
++        /** @hide beyond1q Samsung compatibility. */
++        public String semGetDeviceAddress() {
++            return null;
++        }
++
++        /** @hide beyond1q Samsung compatibility. */
++        public int semGetStatusCode() {
++            return 0;
++        }
+     }
+ 
+     /**
+diff --git a/media/java/android/media/SoundPool.java b/media/java/android/media/SoundPool.java
+index f22cc9c08..0c09cea39 100644
+--- a/media/java/android/media/SoundPool.java
++++ b/media/java/android/media/SoundPool.java
+@@ -653,4 +653,7 @@ public class SoundPool extends PlayerBase {
+             return new SoundPool(mContext, mMaxStreams, mAudioAttributes, mSessionId);
+         }
+     }
++    /** @hide beyond1q Samsung compatibility. */
++    public void semSetSituationType(int type, String tag) {
++    }
+ }
+diff --git a/packages/SettingsLib/src/com/android/settingslib/mobile/MobileMappings.java b/packages/SettingsLib/src/com/android/settingslib/mobile/MobileMappings.java
+index cf52eb3ab..4c983ae45 100644
+--- a/packages/SettingsLib/src/com/android/settingslib/mobile/MobileMappings.java
++++ b/packages/SettingsLib/src/com/android/settingslib/mobile/MobileMappings.java
+@@ -255,6 +255,15 @@ public class MobileMappings {
+                         CarrierConfigManager.KEY_HIDE_LTE_PLUS_DATA_ICON_BOOL);
+             }
+ 
++            // Avium beyond1q: the operator/status bar convention here is 4G for
++            // LTE (the carrier config bundle shipped with this port reports
++            // show_4g_for_lte_data_icon_bool=false, so the status bar said
++            // "LTE"). Force the 4G label for LTE networks and its 4G+ variant
++            // for LTE-CA. This is read by SystemUI's NetworkController and by
++            // Settings' network type UI alike.
++            config.show4gForLte = true;
++            config.show4glteForLte = false;
++
+             SubscriptionManager subscriptionManager =
+                     context.getSystemService(SubscriptionManager.class);
+             if (subscriptionManager != null) {
+diff --git a/packages/SystemUI/src/com/android/systemui/haptics/slider/compose/ui/SliderHapticsViewModel.kt b/packages/SystemUI/src/com/android/systemui/haptics/slider/compose/ui/SliderHapticsViewModel.kt
+index 7fa83c64d..fd5c3dfb3 100644
+--- a/packages/SystemUI/src/com/android/systemui/haptics/slider/compose/ui/SliderHapticsViewModel.kt
++++ b/packages/SystemUI/src/com/android/systemui/haptics/slider/compose/ui/SliderHapticsViewModel.kt
+@@ -93,36 +93,15 @@ constructor(
+         get() = trackerJob?.isActive == true && sliderTracker?.isTracking == true
+ 
+     override suspend fun onActivated(): Nothing {
+-        coroutineScope {
+-            trackerJob =
+-                launch("SliderHapticsViewModel#SliderStateTracker") {
+-                    try {
+-                        sliderTracker =
+-                            SliderStateTracker(
+-                                sliderHapticFeedbackProvider,
+-                                sliderStateProducer,
+-                                this,
+-                                sliderTrackerConfig,
+-                            )
+-                        sliderTracker?.startTracking()
+-                        awaitCancellation()
+-                    } finally {
+-                        sliderTracker?.stopTracking()
+-                        sliderTracker = null
+-                        velocityTracker.resetTracking()
+-                    }
+-                }
+-
+-            launch("SliderHapticsViewModel#InteractionSource") {
+-                interactionSource.interactions.collect { interaction ->
+-                    if (interaction is DragInteraction.Start) {
+-                        currentSliderEventType = SliderEventType.STARTED_TRACKING_TOUCH
+-                        sliderStateProducer.onStartTracking(true)
+-                    }
+-                }
+-            }
+-            awaitCancellation()
+-        }
++        // Avium beyond1q: the QS shade on this ROM is the Compose Quick Settings
++        // fragment (QSFragmentCompose -> BrightnessSlider()), so the brightness
++        // slider's haptics come from this view model, not from the legacy
++        // BrightnessSliderController/HapticSliderViewBinder path. Every drag was
++        // playing [LOW_TICK x5] (SliderHapticFeedbackConfig.numberOfLowTicks),
++        // which on this LRA motor is a hard buzz for the whole drag. Keep the
++        // view model instantiated (factories/DI expect it) but never attach the
++        // tracker, so brightness adjustment is silent.
++        awaitCancellation()
+     }
+ 
+     /**
+diff --git a/packages/SystemUI/src/com/android/systemui/screenrecord/RecordingService.java b/packages/SystemUI/src/com/android/systemui/screenrecord/RecordingService.java
+index b1052a890..28c96a3c2 100644
+--- a/packages/SystemUI/src/com/android/systemui/screenrecord/RecordingService.java
++++ b/packages/SystemUI/src/com/android/systemui/screenrecord/RecordingService.java
+@@ -221,7 +221,7 @@ public class RecordingService extends Service implements ScreenMediaRecorderList
+                 getString(R.string.screenrecord_title),
+                 NotificationManager.IMPORTANCE_DEFAULT);
+         channel.setDescription(getString(R.string.screenrecord_channel_description));
+-        channel.enableVibration(true);
++        channel.enableVibration(false);
+         mNotificationManager.createNotificationChannel(channel);
+ 
+         int currentUid = Process.myUid();
+@@ -682,6 +682,16 @@ public class RecordingService extends Service implements ScreenMediaRecorderList
+     @Override
+     public void onInfo(MediaRecorder mr, int what, int extra) {
+         Log.d(getTag(), "Media recorder info: " + what);
++        // Avium beyond1q: only the real MediaRecorder limit callbacks end a
++        // recording. This device's StagefrightRecorder also emits vendor infos
++        // (901 duration ticks / 905 track-started) for the stock camera path;
++        // treating any info as "stop" killed every QS screen recording about
++        // 200 ms after it started, then failed to save it.
++        if (what != MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED
++                && what != MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED
++                && what != MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_APPROACHING) {
++            return;
++        }
+         // Stop due to record reaching size limits so log as stopping due to error
+         Intent stopIntent = getStopIntent(this);
+         stopIntent.putExtra(EXTRA_STOP_REASON, StopReason.STOP_ERROR);
+diff --git a/packages/SystemUI/src/com/android/systemui/settings/brightness/BrightnessSliderController.java b/packages/SystemUI/src/com/android/systemui/settings/brightness/BrightnessSliderController.java
+index 02eca74fd..bef26b4d2 100644
+--- a/packages/SystemUI/src/com/android/systemui/settings/brightness/BrightnessSliderController.java
++++ b/packages/SystemUI/src/com/android/systemui/settings/brightness/BrightnessSliderController.java
+@@ -77,7 +77,8 @@ public class BrightnessSliderController extends ViewController<BrightnessSliderV
+     private final Gefingerpoken mOnInterceptListener = new Gefingerpoken() {
+         @Override
+         public boolean onInterceptTouchEvent(MotionEvent ev) {
+-            mBrightnessSliderHapticPlugin.onTouchEvent(ev);
++            // Avium beyond1q: no haptics while dragging brightness.
++            // mBrightnessSliderHapticPlugin.onTouchEvent(ev);
+             int action = ev.getActionMasked();
+             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                 mFalsingManager.isFalseTouch(Classifier.BRIGHTNESS_SLIDER);
+@@ -253,7 +254,8 @@ public class BrightnessSliderController extends ViewController<BrightnessSliderV
+         if (mListener != null) {
+             mListener.onChanged(mTracking, progress, false);
+             if (fromUser) {
+-                mBrightnessSliderHapticPlugin.onProgressChanged(progress, true);
++                // Avium beyond1q: brightness drag is silent.
++                // mBrightnessSliderHapticPlugin.onProgressChanged(progress, true);
+             }
+         }
+     }
+@@ -271,7 +273,8 @@ public class BrightnessSliderController extends ViewController<BrightnessSliderV
+             mUiEventLogger.log(BrightnessSliderEvent.BRIGHTNESS_SLIDER_STARTED_TRACKING_TOUCH);
+             if (mListener != null) {
+                 mListener.onChanged(mTracking, getValue(), false);
+-                mBrightnessSliderHapticPlugin.onStartTrackingTouch();
++                // Avium beyond1q: no haptic on brightness drag start.
++                // mBrightnessSliderHapticPlugin.onStartTrackingTouch();
+             }
+ 
+             if (mMirrorController != null) {
+@@ -286,7 +289,8 @@ public class BrightnessSliderController extends ViewController<BrightnessSliderV
+             mUiEventLogger.log(BrightnessSliderEvent.BRIGHTNESS_SLIDER_STOPPED_TRACKING_TOUCH);
+             if (mListener != null) {
+                 mListener.onChanged(mTracking, getValue(), true);
+-                mBrightnessSliderHapticPlugin.onStopTrackingTouch();
++                // Avium beyond1q: no haptic on brightness drag stop.
++                // mBrightnessSliderHapticPlugin.onStopTrackingTouch();
+             }
+ 
+             if (mMirrorController != null) {
+@@ -352,16 +356,42 @@ public class BrightnessSliderController extends ViewController<BrightnessSliderV
+             int layout = getLayout();
+             BrightnessSliderView root = (BrightnessSliderView) LayoutInflater.from(context)
+                     .inflate(layout, viewRoot, false);
++            // Avium beyond1q: the SeekBar fires its own View-level haptics
++            // (DRAG_START/TICK) while the thumb is dragged, independent of the
++            // HapticSliderPlugin. Disable haptic feedback for the whole slider
++            // hierarchy so adjusting brightness is silent.
++            // setHapticFeedbackEnabled() is a per-view flag and is NOT inherited,
++            // so it has to be applied to every child: the dragged SeekBar plus the
++            // thumb/track views are the ones actually calling
++            // performHapticFeedback() (dumpsys showed LOW_TICK bursts with
++            // FLAG_IMPLICIT_EFFECT coming from com.android.systemui on every drag).
++            root.setHapticFeedbackEnabled(false);
++            disableHapticsRecursively(root);
+             HapticSliderPlugin plugin = new HapticSliderPlugin(
+                     mVibratorHelper,
+                     mMSDLPlayer,
+                     mSystemClock,
+                     new HapticSlider.SeekBar(root.requireViewById(R.id.slider)));
+-            HapticSliderViewBinder.bind(viewRoot, plugin);
++            // Avium beyond1q: AOSP 16 attaches a velocity-based haptic tick to the
++            // brightness slider. On this motor every tick is a hard 8-12 ms pulse,
++            // so dragging brightness buzzes continuously. Keep the plugin object
++            // (the controller stores it) but do not bind it to the view.
++            // HapticSliderViewBinder.bind(viewRoot, plugin);
+             return new BrightnessSliderController(root, mFalsingManager, mUiEventLogger, plugin,
+                     mActivityStarter, mBrightnessWarningToast);
+         }
+ 
++        /** Disable View-level haptic feedback for a view and every descendant. */
++        private static void disableHapticsRecursively(View view) {
++            view.setHapticFeedbackEnabled(false);
++            if (view instanceof ViewGroup) {
++                ViewGroup group = (ViewGroup) view;
++                for (int i = 0; i < group.getChildCount(); i++) {
++                    disableHapticsRecursively(group.getChildAt(i));
++                }
++            }
++        }
++
+         /** Get the layout to inflate based on what slider to use */
+         public int getLayout() {
+             return R.layout.quick_settings_brightness_dialog;
 diff --git a/packages/SystemUI/src/com/android/systemui/shade/NotificationsQSContainerController.kt b/packages/SystemUI/src/com/android/systemui/shade/NotificationsQSContainerController.kt
-index 1582da37a033..7d1e476e0482 100644
+index 1582da37a..7d1e476e0 100644
 --- a/packages/SystemUI/src/com/android/systemui/shade/NotificationsQSContainerController.kt
 +++ b/packages/SystemUI/src/com/android/systemui/shade/NotificationsQSContainerController.kt
 @@ -202,7 +202,12 @@ constructor(
@@ -57,7 +1131,7 @@ index 1582da37a033..7d1e476e0482 100644
  
      override fun setCustomizerAnimating(animating: Boolean) {
 diff --git a/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt b/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
-index 5ab6a267de20..ad804afba6bb 100644
+index 516a7ad92..fe8d68d8a 100644
 --- a/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
 +++ b/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
 @@ -23,6 +23,11 @@ import android.app.PendingIntent
@@ -85,7 +1159,7 @@ index 5ab6a267de20..ad804afba6bb 100644
  import com.android.compose.theme.PlatformTheme
  import com.android.keyguard.AlphaOptimizedLinearLayout
  import com.android.systemui.Dumpable
-@@ -484,6 +491,11 @@ constructor(
+@@ -482,6 +489,11 @@ constructor(
          clock.setOnClickListener { launchClockActivity() }
  
          dumpManager.registerDumpable(this)
@@ -97,7 +1171,7 @@ index 5ab6a267de20..ad804afba6bb 100644
          configurationController.addCallback(configurationControllerListener)
          demoModeController.addCallback(demoModeReceiver)
          statusBarIconController.addIconGroup(iconManager)
-@@ -497,6 +509,7 @@ constructor(
+@@ -495,6 +507,7 @@ constructor(
          clock.setOnClickListener(null)
          privacyIconsController.chipVisibilityListener = null
          dumpManager.unregisterDumpable(this::class.java.simpleName)
@@ -105,7 +1179,7 @@ index 5ab6a267de20..ad804afba6bb 100644
          configurationController.removeCallback(configurationControllerListener)
          demoModeController.removeCallback(demoModeReceiver)
          statusBarIconController.removeIconGroup(iconManager)
-@@ -568,6 +581,70 @@ constructor(
+@@ -566,6 +579,70 @@ constructor(
          }
      }
  
@@ -176,7 +1250,7 @@ index 5ab6a267de20..ad804afba6bb 100644
      private fun updateConstraintsForInsets(view: MotionLayout, insets: WindowInsets) {
          val insetsProvider = statusBarContentInsetsProvider ?: return
          val cutout = insets.displayCutout.also { this.cutout = it }
-@@ -604,6 +681,7 @@ constructor(
+@@ -602,6 +679,7 @@ constructor(
  
          view.setPadding(view.paddingLeft, sbInsets.top, view.paddingRight, view.paddingBottom)
          view.updateAllConstraints(changes)
@@ -185,7 +1259,7 @@ index 5ab6a267de20..ad804afba6bb 100644
      }
  
 diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/KeyguardStatusBarView.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/KeyguardStatusBarView.java
-index 83e5db4db6fe..e54172747835 100644
+index 83e5db4db..e54172747 100644
 --- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/KeyguardStatusBarView.java
 +++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/KeyguardStatusBarView.java
 @@ -21,13 +21,17 @@ import static com.android.systemui.util.Utils.getStatusBarHeaderHeightKeyguard;
@@ -273,16 +1347,15 @@ index 83e5db4db6fe..e54172747835 100644
          // mStatusIconContainer
          mStatusIconContainer.setPaddingRelative(
 diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
-index e28ea85de81d..d300d4ff378e 100644
+index 28621e1b0..c9fa96e1d 100644
 --- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
 +++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
-@@ -18,11 +18,15 @@ package com.android.systemui.statusbar.phone;
+@@ -18,10 +18,14 @@ package com.android.systemui.statusbar.phone;
  
  import android.annotation.Nullable;
  import android.content.Context;
 +import android.database.ContentObserver;
  import android.content.res.Configuration;
- import android.content.res.Resources;
  import android.graphics.Insets;
  import android.graphics.Rect;
  import android.graphics.Region;
@@ -291,8 +1364,8 @@ index e28ea85de81d..d300d4ff378e 100644
 +import android.provider.Settings;
  import android.util.AttributeSet;
  import android.util.Log;
- import android.view.Display;
-@@ -137,9 +141,33 @@ public class PhoneStatusBarView extends FrameLayout {
+ import android.view.DisplayCutout;
+@@ -130,9 +134,33 @@ public class PhoneStatusBarView extends FrameLayout {
          updateResources();
      }
  
@@ -326,7 +1399,7 @@ index e28ea85de81d..d300d4ff378e 100644
          if (updateDisplayParameters()) {
              updateLayoutForCutout();
              updateWindowHeight();
-@@ -149,6 +177,10 @@ public class PhoneStatusBarView extends FrameLayout {
+@@ -142,6 +170,10 @@ public class PhoneStatusBarView extends FrameLayout {
      @Override
      protected void onDetachedFromWindow() {
          super.onDetachedFromWindow();
@@ -337,9 +1410,9 @@ index e28ea85de81d..d300d4ff378e 100644
          mDisplayCutout = null;
      }
  
-@@ -351,7 +383,7 @@ public class PhoneStatusBarView extends FrameLayout {
+@@ -335,7 +367,7 @@ public class PhoneStatusBarView extends FrameLayout {
  
-         mStatusBarContents.setPaddingRelative(
+         findViewById(R.id.status_bar_contents).setPaddingRelative(
                  statusBarPaddingStart,
 -                getResources().getDimensionPixelSize(R.dimen.status_bar_padding_top),
 +                getUserOffset(mContext),
@@ -347,7 +1420,7 @@ index e28ea85de81d..d300d4ff378e 100644
                  0);
  
 diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java
-index 7e21e55cbb25..3fa384e64eed 100644
+index 7e21e55cb..3fa384e64 100644
 --- a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java
 +++ b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java
 @@ -28,13 +28,17 @@ import static com.android.systemui.util.leak.RotationUtils.ROTATION_SEASCAPE;
@@ -403,8 +1476,69 @@ index 7e21e55cbb25..3fa384e64eed 100644
          mDisplayId = displayId;
          mWindowManager = windowManager;
          mStatusBarConfigurationController = statusBarConfigurationController;
+diff --git a/services/core/java/com/android/server/StorageManagerService.java b/services/core/java/com/android/server/StorageManagerService.java
+index ebc1eef1c..ece058bee 100644
+--- a/services/core/java/com/android/server/StorageManagerService.java
++++ b/services/core/java/com/android/server/StorageManagerService.java
+@@ -253,6 +253,35 @@ class StorageManagerService extends IStorageManager.Stub
+             mStorageManagerService = new StorageManagerService(getContext());
+             publishBinderService("mount", mStorageManagerService);
+             mStorageManagerService.start();
++
++            // beyond1q: Safety net for the user-unlock path.
++            //
++            // 2026-12-08 root cause (verified): the Lifecycle callbacks ARE
++            // delivered, but onUserUnlocking() queues H_COMPLETE_UNLOCK_USER on
++            // the StorageManagerService HandlerThread. That thread had already
++            // wedged in handleSystemReady()->configureTranscoding()->
++            // isHevcDecoderSupported()->new MediaCodecList(), because
++            // mediaserver's Codec2Client::ListComponents() waits forever for
++            // the VINTF-declared android.hardware.media.c2::IComponentStore
++            // while no c2 store service exists (stock Samsung c2 is disabled
++            // for the ABI reason above). Removing that VINTF declaration fixed
++            // the wedge; this receiver stays as a cheap retry if a future
++            // change stalls the queue again.
++            //
++            // NOTE: UserController.finishUserUnlocked() puts the user id as an
++            // int under Intent.EXTRA_USER_HANDLE, not as a UserHandle under
++            // Intent.EXTRA_USER, so the original getParcelableExtra() always
++            // returned null and this receiver was a silent no-op.
++            final IntentFilter userUnlockedFilter =
++                    new IntentFilter(Intent.ACTION_USER_UNLOCKED);
++            getContext().registerReceiver(new BroadcastReceiver() {
++                @Override
++                public void onReceive(Context context, Intent intent) {
++                    final int userId = intent.getIntExtra(Intent.EXTRA_USER_HANDLE,
++                            UserHandle.USER_SYSTEM);
++                    mStorageManagerService.forceRemountEmulated(userId);
++                }
++            }, userUnlockedFilter, Context.RECEIVER_EXPORTED);
+         }
+ 
+         @Override
+@@ -1240,6 +1269,20 @@ class StorageManagerService extends IStorageManager.Stub
+         }
+     }
+ 
++    // beyond1q: see Lifecycle.onStart. Replay the user-unlock handling when
++    // ACTION_USER_UNLOCKED arrives, but only if the normal path has not already
++    // recorded the user (it usually has - this is just a safety net).
++    void forceRemountEmulated(int userId) {
++        Slog.d(TAG, "forceRemountEmulated " + userId);
++        synchronized (mLock) {
++            if (ArrayUtils.contains(mSystemUnlockedUsers, userId)) {
++                Slog.i(TAG, "forceRemountEmulated: user " + userId + " already unlocked");
++                return;
++            }
++        }
++        onUserUnlocking(userId);
++    }
++
+     private void completeUnlockUser(int userId) {
+         onKeyguardStateChanged(false);
+ 
 diff --git a/services/core/java/com/android/server/policy/DeviceStateProviderImpl.java b/services/core/java/com/android/server/policy/DeviceStateProviderImpl.java
-index a755ee1cd0fe..6558765a6f50 100644
+index a755ee1cd..6558765a6 100644
 --- a/services/core/java/com/android/server/policy/DeviceStateProviderImpl.java
 +++ b/services/core/java/com/android/server/policy/DeviceStateProviderImpl.java
 @@ -508,6 +508,20 @@ public final class DeviceStateProviderImpl implements DeviceStateProvider,
@@ -428,8 +1562,108 @@ index a755ee1cd0fe..6558765a6f50 100644
          final SensorManager sensorManager = mContext.getSystemService(SensorManager.class);
          for (int i = 0; i < sensorsToListenTo.size(); i++) {
              Sensor sensor = sensorsToListenTo.valueAt(i);
+diff --git a/services/core/java/com/android/server/vibrator/VibrationSettings.java b/services/core/java/com/android/server/vibrator/VibrationSettings.java
+index 46f42feb3..2313b01d0 100644
+--- a/services/core/java/com/android/server/vibrator/VibrationSettings.java
++++ b/services/core/java/com/android/server/vibrator/VibrationSettings.java
+@@ -545,44 +545,51 @@ final class VibrationSettings {
+ 
+             boolean isKeyboardVibrationOn = loadSystemSetting(
+                     Settings.System.KEYBOARD_VIBRATION_ENABLED, 1, userHandle) > 0;
+-            int keyboardIntensity = toIntensity(isKeyboardVibrationOn,
+-                    getDefaultIntensity(USAGE_IME_FEEDBACK));
+-            int alarmIntensity = toIntensity(
+-                    loadSystemSetting(Settings.System.ALARM_VIBRATION_INTENSITY, -1, userHandle),
+-                    getDefaultIntensity(USAGE_ALARM));
+             int defaultHapticFeedbackIntensity = getDefaultIntensity(USAGE_TOUCH);
+             int hapticFeedbackIntensity = toIntensity(
+                     loadSystemSetting(Settings.System.HAPTIC_FEEDBACK_INTENSITY, -1, userHandle),
+                     defaultHapticFeedbackIntensity);
+             int positiveHapticFeedbackIntensity = toPositiveIntensity(
+                     hapticFeedbackIntensity, defaultHapticFeedbackIntensity);
+-            int hardwareFeedbackIntensity = toIntensity(
+-                    loadSystemSetting(Settings.System.HARDWARE_HAPTIC_FEEDBACK_INTENSITY, -1,
+-                            userHandle),
+-                    positiveHapticFeedbackIntensity);
++            // Avium beyond1q: OneUI exposes a single vibration strength slider and
++            // this port keeps that behavior: any per-usage intensity the user has
++            // not explicitly set falls back to the touch-feedback slider instead of
++            // a fixed MEDIUM default. The visible slider therefore drives alarm,
++            // ring, notification, media, keyboard and unclassified haptics alike,
++            // while per-usage sliders (if set) stay authoritative.
++            int alarmIntensity = toIntensity(
++                    loadSystemSetting(Settings.System.ALARM_VIBRATION_INTENSITY, -1, userHandle),
++                    hapticFeedbackIntensity);
++            int keyboardIntensity = isKeyboardVibrationOn
++                    ? hapticFeedbackIntensity : Vibrator.VIBRATION_INTENSITY_OFF;
++            int hardwareFeedbackIntensity = hapticFeedbackIntensity;
+             int mediaIntensity = toIntensity(
+                     loadSystemSetting(Settings.System.MEDIA_VIBRATION_INTENSITY, -1, userHandle),
+-                    getDefaultIntensity(USAGE_MEDIA));
+-            int defaultNotificationIntensity = getDefaultIntensity(USAGE_NOTIFICATION);
++                    hapticFeedbackIntensity);
+             int notificationIntensity = toIntensity(
+                     loadSystemSetting(Settings.System.NOTIFICATION_VIBRATION_INTENSITY, -1,
+                             userHandle),
+-                    defaultNotificationIntensity);
++                    hapticFeedbackIntensity);
+             int positiveNotificationIntensity = toPositiveIntensity(
+-                    notificationIntensity, defaultNotificationIntensity);
++                    notificationIntensity, hapticFeedbackIntensity);
+             int ringIntensity = toIntensity(
+                     loadSystemSetting(Settings.System.RING_VIBRATION_INTENSITY, -1, userHandle),
+-                    getDefaultIntensity(USAGE_RINGTONE));
+-            int gestureInputIntensity = toIntensity(
+-                    loadSystemSetting(Settings.System.GESTURE_INPUT_VIBRATION_INTENSITY, -1,
+-                            userHandle),
+-                    getDefaultIntensity(USAGE_GESTURE_INPUT));
++                    hapticFeedbackIntensity);
++            // Avium beyond1q: hardware feedback (power button, screen-recording chip,
++            // screenshot, fingerprint confirm) and gesture input have no slider in
++            // Settings; they used their own hidden system keys and therefore did not
++            // move with the visible sliders. Use the touch slider for them so every
++            // framework haptic scales with 按触反馈.
++            int gestureInputIntensity = hapticFeedbackIntensity;
+ 
+             mCurrentVibrationIntensities.clear();
+             mCurrentVibrationIntensities.put(USAGE_ALARM, alarmIntensity);
+             mCurrentVibrationIntensities.put(USAGE_NOTIFICATION, notificationIntensity);
+             mCurrentVibrationIntensities.put(USAGE_MEDIA, mediaIntensity);
+-            mCurrentVibrationIntensities.put(USAGE_UNKNOWN, mediaIntensity);
++            // Avium beyond1q: unclassified vibrations (camera shutter, system UI taps
++            // and Samsung blobs going through the framework) have no media slider in
++            // Settings; use the visible touch slider so they follow it too.
++            mCurrentVibrationIntensities.put(USAGE_UNKNOWN, hapticFeedbackIntensity);
+             mCurrentVibrationIntensities.put(USAGE_RINGTONE, ringIntensity);
+             mCurrentVibrationIntensities.put(USAGE_GESTURE_INPUT, gestureInputIntensity);
+ 
+@@ -602,11 +609,7 @@ final class VibrationSettings {
+                 mCurrentVibrationIntensities.put(USAGE_TOUCH, hapticFeedbackIntensity);
+             }
+ 
+-            if (mVibrationConfig.isKeyboardVibrationSettingsSupported()) {
+-                mCurrentVibrationIntensities.put(USAGE_IME_FEEDBACK, keyboardIntensity);
+-            } else {
+-                mCurrentVibrationIntensities.put(USAGE_IME_FEEDBACK, hapticFeedbackIntensity);
+-            }
++            mCurrentVibrationIntensities.put(USAGE_IME_FEEDBACK, keyboardIntensity);
+ 
+             // A11y is not disabled by any haptic feedback setting.
+             mCurrentVibrationIntensities.put(USAGE_ACCESSIBILITY, positiveHapticFeedbackIntensity);
+diff --git a/services/core/java/com/android/server/wm/DisplayPolicy.java b/services/core/java/com/android/server/wm/DisplayPolicy.java
+index 82c0f0d62..a7cb7789c 100644
+--- a/services/core/java/com/android/server/wm/DisplayPolicy.java
++++ b/services/core/java/com/android/server/wm/DisplayPolicy.java
+@@ -88,6 +88,7 @@ import android.app.ResourcesManager;
+ import android.app.WindowConfiguration;
+ import android.content.Context;
+ import android.content.Intent;
++import android.content.pm.ApplicationInfo;
+ import android.content.res.Configuration;
+ import android.content.res.Resources;
+ import android.graphics.Insets;
 diff --git a/services/core/java/com/android/server/wm/WindowOrientationListener.java b/services/core/java/com/android/server/wm/WindowOrientationListener.java
-index d26616edfb44..c44c109c7543 100644
+index d26616edf..55a8bfc29 100644
 --- a/services/core/java/com/android/server/wm/WindowOrientationListener.java
 +++ b/services/core/java/com/android/server/wm/WindowOrientationListener.java
 @@ -132,6 +132,22 @@ public abstract class WindowOrientationListener {
@@ -455,35 +1689,26 @@ index d26616edfb44..c44c109c7543 100644
              if (s.isWakeUpSensor()) {
                  wakeUpDeviceOrientationSensor = s;
              } else {
-@@ -694,6 +710,26 @@ public abstract class WindowOrientationListener {
+@@ -694,6 +710,17 @@ public abstract class WindowOrientationListener {
                  float y = event.values[ACCELEROMETER_DATA_Y];
                  float z = event.values[ACCELEROMETER_DATA_Z];
  
-+                // Avium beyond1q: remap the accelerometer axes.
++                // Avium beyond1q: no accelerometer remap on this vendor stack.
 +                //
-+                // The SSC sensor stack on this board reports gravity along -X when the
-+                // device is held upright in its natural portrait orientation, and Y stays
-+                // at 0 (measured: x=-9.69, y=0.05, z=1.28 upright; x=-7.34, y=0.12,
-+                // z=6.47 at ~48 degrees). AOSP expects y=+9.8 upright, so the framework
-+                // concluded the phone was on its side and proposed ROTATION_270 while the
-+                // phone was upright -- the status bar ended up on the left edge.
-+                //
-+                // Apply the 90-degree rotation that maps the sensor frame onto the screen
-+                // frame: device_x = sensor_y, device_y = -sensor_x. The determinant stays
-+                // +1, so this is a pure rotation (no mirroring), and z is unchanged
-+                // because the sensor's z already points out of the screen.
-+                {
-+                    final float rawX = x;
-+                    final float rawY = y;
-+                    x = rawY;
-+                    y = -rawX;
-+                }
++                // The AviumUI-era tree needed a 90-degree remap here because its SSC
++                // sensor stack reported gravity along -X when the device was upright
++                // (x=-9.69, y=0.05), making the framework propose ROTATION_270 for a
++                // portrait phone. With the current vendor stack the sensor already
++                // reports the AOSP convention (upright: x=0.29, y=+9.69, z=1.34), so
++                // that remap rotates the vector the wrong way and every app that asks
++                // for SCREEN_ORIENTATION_SENSOR (camera included) lands on landscape.
++                // Keep the identity mapping here.
 +
                  if (LOG) {
                      Slog.v(TAG, "Raw acceleration vector: "
                              + "x=" + x + ", y=" + y + ", z=" + z
 diff --git a/services/core/jni/com_android_server_soundtrigger_middleware_ExternalCaptureStateTracker.cpp b/services/core/jni/com_android_server_soundtrigger_middleware_ExternalCaptureStateTracker.cpp
-index ae6cb187fa47..40d62c83ee3d 100644
+index ae6cb187f..40d62c83e 100644
 --- a/services/core/jni/com_android_server_soundtrigger_middleware_ExternalCaptureStateTracker.cpp
 +++ b/services/core/jni/com_android_server_soundtrigger_middleware_ExternalCaptureStateTracker.cpp
 @@ -72,7 +72,20 @@ void connect(JNIEnv* env, jobject obj) {
@@ -508,3 +1733,21 @@ index ae6cb187fa47..40d62c83ee3d 100644
  }
  
  const JNINativeMethod gMethods[] = {
+diff --git a/telephony/java/android/telephony/TelephonyManager.java b/telephony/java/android/telephony/TelephonyManager.java
+index b8087c3b0..119b861b5 100644
+--- a/telephony/java/android/telephony/TelephonyManager.java
++++ b/telephony/java/android/telephony/TelephonyManager.java
+@@ -19719,4 +19719,13 @@ public class TelephonyManager {
+     @FlaggedApi(Flags.FLAG_SUPPORT_SLOT_SWITCHING_2PSIM_1ESIM_CONFIG)
+     @SystemApi
+     public static final int SIM_TYPE_EMBEDDED = 2;
++    /** @hide beyond1q Samsung compatibility: one call state for all subscriptions here. */
++    public int semGetCallState(int subId) {
++        return getCallState();
++    }
++
++    /** @hide beyond1q Samsung compatibility. */
++    public boolean semIsVideoCall() {
++        return false;
++    }
+ }

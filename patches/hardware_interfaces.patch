@@ -1,5 +1,5 @@
 diff --git a/audio/aidl/default/Android.bp b/audio/aidl/default/Android.bp
-index 48c1fefcf5..152a6ee11e 100644
+index 48c1fef..3e7031f 100644
 --- a/audio/aidl/default/Android.bp
 +++ b/audio/aidl/default/Android.bp
 @@ -39,6 +39,39 @@ cc_defaults {
@@ -204,7 +204,7 @@ index 48c1fefcf5..152a6ee11e 100644
  cc_binary {
      name: "android.hardware.audio.service-aidl.example",
      relative_install_path: "hw",
-@@ -202,6 +373,98 @@ cc_binary {
+@@ -202,6 +373,99 @@ cc_binary {
      installable: false, //installed in apex com.android.hardware.audio
  }
  
@@ -259,7 +259,8 @@ index 48c1fefcf5..152a6ee11e 100644
 +// This copy runs 64-bit on /dev/binder and makes the declared service
 +// resolve. The vendor variant stays for vendor-domain consumers.
 +cc_binary {
-+    name: "android.hardware.audio.service-aidl.avium",
++    name: "android.hardware.audio.service-aidl.system",
++    stem: "android.hardware.audio.service-aidl",
 +    relative_install_path: "hw",
 +    // v132bw39: 32-bit like the vendor twin - Samsung's audio.primary.msmnile
 +    // HAL blob is 32-bit only (vendor/lib/hw), and StreamLegacy dlopens it.
@@ -284,7 +285,7 @@ index 48c1fefcf5..152a6ee11e 100644
 +        "libstagefright_foundation",
 +    ],
 +    srcs: ["main.cpp"],
-+    init_rc: ["android.hardware.audio.service-aidl.avium.rc"],
++    init_rc: ["android.hardware.audio.service-aidl.rc"],
 +    // v132bw41b: takeover via rc removal, NOT overrides: overrides strips the
 +    // vendor variant and breaks the vendor image's fsgen dependency graph.
 +    // The fix script deletes /vendor/etc/init/android.hardware.audio.service-
@@ -303,7 +304,7 @@ index 48c1fefcf5..152a6ee11e 100644
  cc_test {
      name: "audio_policy_config_xml_converter_tests",
      vendor_available: true,
-@@ -324,6 +587,67 @@ cc_defaults {
+@@ -324,6 +588,68 @@ cc_defaults {
      ],
  }
  
@@ -354,7 +355,8 @@ index 48c1fefcf5..152a6ee11e 100644
 +// never sees it -> AudioPolicyService never registers -> listAudioPorts -32 ->
 +// bluetooth A2DP retry loop.
 +cc_binary {
-+    name: "android.hardware.audio.effect.service-aidl.avium",
++    name: "android.hardware.audio.effect.service-aidl.system",
++    stem: "android.hardware.audio.effect.service-aidl",
 +    relative_install_path: "hw",
 +    defaults: ["aidlaudioeffectservice_defaults_system"],
 +    shared_libs: [
@@ -365,14 +367,14 @@ index 48c1fefcf5..152a6ee11e 100644
 +        "EffectFactory.cpp",
 +        "EffectMain.cpp",
 +    ],
-+    init_rc: ["android.hardware.audio.effect.service-aidl.avium.rc"],
++    init_rc: ["android.hardware.audio.effect.service-aidl.rc"],
 +}
 +
  filegroup {
      name: "effectCommonFile",
      srcs: [
 diff --git a/audio/aidl/default/EffectMain.cpp b/audio/aidl/default/EffectMain.cpp
-index 7a6141a339..a1f5df2122 100644
+index 7a6141a..a1f5df2 100644
 --- a/audio/aidl/default/EffectMain.cpp
 +++ b/audio/aidl/default/EffectMain.cpp
 @@ -29,6 +29,7 @@
@@ -397,7 +399,7 @@ index 7a6141a339..a1f5df2122 100644
      return android::audio_find_readable_configuration_file(kDefaultConfigName);
  }
 diff --git a/audio/aidl/default/Module.cpp b/audio/aidl/default/Module.cpp
-index 5211da4648..65a2597bd5 100644
+index 5211da4..65a2597 100644
 --- a/audio/aidl/default/Module.cpp
 +++ b/audio/aidl/default/Module.cpp
 @@ -27,6 +27,7 @@
@@ -423,7 +425,7 @@ index 5211da4648..65a2597bd5 100644
              return ndk::SharedRefBase::make<ModuleRemoteSubmix>(std::move(config));
 diff --git a/audio/aidl/default/ModuleLegacy.cpp b/audio/aidl/default/ModuleLegacy.cpp
 new file mode 100644
-index 0000000000..89b9320c8e
+index 0000000..89b9320
 --- /dev/null
 +++ b/audio/aidl/default/ModuleLegacy.cpp
 @@ -0,0 +1,83 @@
@@ -512,10 +514,10 @@ index 0000000000..89b9320c8e
 +}  // namespace aidl::android::hardware::audio::core
 diff --git a/audio/aidl/default/StreamLegacy.cpp b/audio/aidl/default/StreamLegacy.cpp
 new file mode 100644
-index 0000000000..7574b74b5f
+index 0000000..62af567
 --- /dev/null
 +++ b/audio/aidl/default/StreamLegacy.cpp
-@@ -0,0 +1,551 @@
+@@ -0,0 +1,580 @@
 +/*
 + * Copyright (C) 2024 The LineageOS Project
 + *
@@ -605,6 +607,18 @@ index 0000000000..7574b74b5f
 +
 +audio_devices_t mapDevice(const AudioDevice& device, bool isInput) {
 +    const auto& desc = device.type;
++    // A16 models Bluetooth/USB/HDMI as a connection on a generic type, e.g.
++    // BT SCO arrives as { type=OUT_HEADSET, connection=bt-sco }. Resolve the
++    // connection-based devices BEFORE the type switch, otherwise BT SCO is
++    // mistaken for a wired headset and the legacy HAL selects the headphones
++    // path (SND_DEVICE_OUT_HEADPHONES) -> no BT audio.
++    if (desc.connection == AudioDeviceDescription::CONNECTION_BT_SCO) {
++        return isInput ? AUDIO_DEVICE_IN_BLUETOOTH_SCO_HEADSET
++                       : AUDIO_DEVICE_OUT_BLUETOOTH_SCO_HEADSET;
++    }
++    if (desc.connection == AudioDeviceDescription::CONNECTION_BT_A2DP) {
++        return isInput ? AUDIO_DEVICE_IN_BLUETOOTH_A2DP : AUDIO_DEVICE_OUT_BLUETOOTH_A2DP;
++    }
 +    switch (desc.type) {
 +        case AudioDeviceType::OUT_SPEAKER:
 +        case AudioDeviceType::OUT_SPEAKER_SAFE:
@@ -1056,6 +1070,23 @@ index 0000000000..7574b74b5f
 +        return ndk::ScopedAStatus::ok();
 +    }
 +    const audio_devices_t wanted = getDeviceTypeLocked();
++    // A16 no longer sends the legacy "BT_SCO=on/off" parameter that the vendor
++    // HAL uses to gate SCO stream start (it otherwise fails with
++    // "SCO profile is not ready"). Synthesize it from the connected device.
++    {
++        const bool wantedSco = (wanted & AUDIO_DEVICE_OUT_ALL_SCO) ||
++                               (wanted & AUDIO_DEVICE_IN_ALL_SCO);
++        const bool currSco = (mCurrentDevice & AUDIO_DEVICE_OUT_ALL_SCO) ||
++                             (mCurrentDevice & AUDIO_DEVICE_IN_ALL_SCO);
++        audio_hw_device_t* dev = getLegacyDevice();
++        if (dev != nullptr && dev->set_parameters != nullptr) {
++            if (wantedSco) {
++                dev->set_parameters(dev, "BT_SCO=on");
++            } else if (currSco) {
++                dev->set_parameters(dev, "BT_SCO=off");
++            }
++        }
++    }
 +    if (wanted != mCurrentDevice) {
 +        LOG(INFO) << __func__ << ": device change 0x" << std::hex
 +                  << static_cast<uint32_t>(mCurrentDevice) << " -> 0x"
@@ -1067,36 +1098,65 @@ index 0000000000..7574b74b5f
 +}
 +
 +}  // namespace aidl::android::hardware::audio::core
-diff --git a/audio/aidl/default/android.hardware.audio.effect.service-aidl.avium.rc b/audio/aidl/default/android.hardware.audio.effect.service-aidl.avium.rc
+diff --git a/audio/aidl/default/alsa/Mixer.cpp b/audio/aidl/default/alsa/Mixer.cpp
+index e72502b..d8cf08b 100644
+--- a/audio/aidl/default/alsa/Mixer.cpp
++++ b/audio/aidl/default/alsa/Mixer.cpp
+@@ -294,4 +294,22 @@ int Mixer::setMixerControlValue(struct mixer_ctl* ctl, int value) {
+     return 0;
+ }
+ 
++ndk::ScopedAStatus Mixer::setBoolByName(const std::string& name, bool value) {
++    std::lock_guard l(mMixerAccess);
++    struct mixer_ctl* ctl = mixer_get_ctl_by_name(mMixer, name.c_str());
++    if (ctl == nullptr) {
++        LOG(WARNING) << __func__ << ": control '" << name << "' not found";
++        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
++    }
++    const unsigned int n = mixer_ctl_get_num_values(ctl);
++    for (unsigned int id = 0; id < n; id++) {
++        if (int error = mixer_ctl_set_value(ctl, id, value ? 1 : 0); error != 0) {
++            LOG(WARNING) << __func__ << ": set '" << name << "' to " << value
++                         << " failed: " << error;
++            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
++        }
++    }
++    return ndk::ScopedAStatus::ok();
++}
++
+ }  // namespace aidl::android::hardware::audio::core::alsa
+diff --git a/audio/aidl/default/alsa/Mixer.h b/audio/aidl/default/alsa/Mixer.h
+index 41f19a8..671a022 100644
+--- a/audio/aidl/default/alsa/Mixer.h
++++ b/audio/aidl/default/alsa/Mixer.h
+@@ -49,6 +49,9 @@ class Mixer {
+     ndk::ScopedAStatus setMicGain(float gain);
+     ndk::ScopedAStatus setMicMute(bool muted);
+     ndk::ScopedAStatus setVolumes(const std::vector<float>& volumes);
++    // beyond1q: set an arbitrary boolean/enum ALSA control by name (used for
++    // BT SCO voice routing, e.g. "QUAT_MI2S_RX_Voice Mixer VoiceMMode1").
++    ndk::ScopedAStatus setBoolByName(const std::string& name, bool value);
+ 
+   private:
+     enum Control {
+diff --git a/audio/aidl/default/android.hardware.audio.effect.service-aidl.rc b/audio/aidl/default/android.hardware.audio.effect.service-aidl.rc
 new file mode 100644
-index 0000000000..7b5816a700
+index 0000000..0cde8e9
 --- /dev/null
-+++ b/audio/aidl/default/android.hardware.audio.effect.service-aidl.avium.rc
++++ b/audio/aidl/default/android.hardware.audio.effect.service-aidl.rc
 @@ -0,0 +1,9 @@
 +# Avium beyond1q: system-domain audio effect service. Registers
 +# android.hardware.audio.effect.IFactory on /dev/binder (no vendor-AIDL bridge
 +# on this bp4a base); EffectMain.cpp does the registration internally.
-+service vendor.audio.effect-aidl /system/bin/hw/android.hardware.audio.effect.service-aidl.avium
++service vendor.audio.effect-aidl /system/bin/hw/android.hardware.audio.effect.service-aidl
 +    class hal
 +    user audioserver
 +    group audio
 +    ioprio rt
 +    capabilities SYS_NICE
-diff --git a/audio/aidl/default/android.hardware.audio.service-aidl.avium.rc b/audio/aidl/default/android.hardware.audio.service-aidl.avium.rc
-new file mode 100644
-index 0000000000..1295aa3958
---- /dev/null
-+++ b/audio/aidl/default/android.hardware.audio.service-aidl.avium.rc
-@@ -0,0 +1,6 @@
-+service vendor.audio-hal-aidl /system/bin/hw/android.hardware.audio.service-aidl.avium
-+    class hal
-+    user audioserver
-+    group audio cameraserver media drmrpc
-+    ioprio rt
-+    capabilities SYS_NICE
 diff --git a/audio/aidl/default/android.hardware.audio.service-aidl.legacy.xml b/audio/aidl/default/android.hardware.audio.service-aidl.legacy.xml
 new file mode 100644
-index 0000000000..804c8e34bb
+index 0000000..804c8e3
 --- /dev/null
 +++ b/audio/aidl/default/android.hardware.audio.service-aidl.legacy.xml
 @@ -0,0 +1,46 @@
@@ -1148,38 +1208,19 @@ index 0000000000..804c8e34bb
 +</manifest>
 diff --git a/audio/aidl/default/android.hardware.audio.service-aidl.rc b/audio/aidl/default/android.hardware.audio.service-aidl.rc
 new file mode 100644
-index 0000000000..daabc003ef
+index 0000000..7d83d4e
 --- /dev/null
 +++ b/audio/aidl/default/android.hardware.audio.service-aidl.rc
-@@ -0,0 +1,25 @@
-+service vendor.audio-hal-aidl /vendor/bin/hw/android.hardware.audio.service-aidl
+@@ -0,0 +1,6 @@
++service vendor.audio-hal-aidl /system/bin/hw/android.hardware.audio.service-aidl
 +    class hal
-+    # Avium v132aw: uid isolation. Same-uid (1041) cgroup kill -- when
-+    # audioserver hit "exited 4 times before boot completed", init SIGKILLed
-+    # cgroup system/uid_1041, which also contained this wrapper (user
-+    # audioserver). The wrapper death fed audioserver's onrestart chain and
-+    # the pair self-sustained a crash loop forever (wrapper alive <90s,
-+    # 60x SIGKILL records; audioserver init never finished -> AudioService
-+    # blocked system_server main thread -> no boot_completed). media uid
-+    # (1013) + audio gid keeps device access; permissive covers label.
-+    user media
-+    # media gid needed for /dev/fm (radio) and for /data/misc/media (tee)
-+    group audio camera drmrpc inet media mediadrm net_bt net_bt_admin net_bw_acct wakelock context_hub
-+    capabilities BLOCK_SUSPEND SYS_NICE
-+    # setting RLIMIT_RTPRIO allows binder RT priority inheritance
-+    rlimit rtprio 10 10
-+    ioprio rt 4
-+    # Avium v132ax: task_profiles REMOVED. This 4.14-backport kernel's cgroup v1
-+    # freezer returns EACCES on /sys/fs/cgroup/system/uid_*/pid_*/cgroup.freeze
-+    # writes; A16 init's SetProcessProfiles unfreeze then fails
-+    # (libprocessgroup: "UnfreezeProcess failed ... 13") and init SIGKILLs the
-+    # service on a strict ~90s cadence (observed pids dying at exactly +90s:
-+    # 6827/7513/8027/9493/9860/10234...). Without task_profiles the service
-+    # stays out of the freeze-managed cgroups and survives; audio RT scheduling
-+    # loss is irrelevant for boot.
++    user audioserver
++    group audio cameraserver media drmrpc
++    ioprio rt
++    capabilities SYS_NICE
 diff --git a/audio/aidl/default/avium_src/Module.cpp b/audio/aidl/default/avium_src/Module.cpp
 new file mode 100644
-index 0000000000..5211da4648
+index 0000000..5211da4
 --- /dev/null
 +++ b/audio/aidl/default/avium_src/Module.cpp
 @@ -0,0 +1,1878 @@
@@ -3063,7 +3104,7 @@ index 0000000000..5211da4648
 +}  // namespace aidl::android::hardware::audio::core
 diff --git a/audio/aidl/default/avium_src/include/core-impl/ModulePrimary.h b/audio/aidl/default/avium_src/include/core-impl/ModulePrimary.h
 new file mode 100644
-index 0000000000..c93deedfea
+index 0000000..c93deed
 --- /dev/null
 +++ b/audio/aidl/default/avium_src/include/core-impl/ModulePrimary.h
 @@ -0,0 +1,55 @@
@@ -3124,7 +3165,7 @@ index 0000000000..c93deedfea
 +}  // namespace aidl::android::hardware::audio::core
 diff --git a/audio/aidl/default/include/core-impl/ModuleLegacy.h b/audio/aidl/default/include/core-impl/ModuleLegacy.h
 new file mode 100644
-index 0000000000..6e694c7b43
+index 0000000..6e694c7
 --- /dev/null
 +++ b/audio/aidl/default/include/core-impl/ModuleLegacy.h
 @@ -0,0 +1,97 @@
@@ -3226,7 +3267,7 @@ index 0000000000..6e694c7b43
 +
 +}  // namespace aidl::android::hardware::audio::core
 diff --git a/audio/aidl/default/include/core-impl/ModulePrimary.h b/audio/aidl/default/include/core-impl/ModulePrimary.h
-index c93deedfea..db60fec615 100644
+index c93deed..db60fec 100644
 --- a/audio/aidl/default/include/core-impl/ModulePrimary.h
 +++ b/audio/aidl/default/include/core-impl/ModulePrimary.h
 @@ -20,7 +20,9 @@
@@ -3242,7 +3283,7 @@ index c93deedfea..db60fec615 100644
          : Module(Type::DEFAULT, std::move(config)) {}
 diff --git a/audio/aidl/default/include/core-impl/StreamLegacy.h b/audio/aidl/default/include/core-impl/StreamLegacy.h
 new file mode 100644
-index 0000000000..e271507b88
+index 0000000..e271507
 --- /dev/null
 +++ b/audio/aidl/default/include/core-impl/StreamLegacy.h
 @@ -0,0 +1,106 @@
@@ -3352,8 +3393,63 @@ index 0000000000..e271507b88
 +};
 +
 +}  // namespace aidl::android::hardware::audio::core
+diff --git a/audio/aidl/default/primary/PrimaryMixer.cpp b/audio/aidl/default/primary/PrimaryMixer.cpp
+index 577d010..e0458b6 100644
+--- a/audio/aidl/default/primary/PrimaryMixer.cpp
++++ b/audio/aidl/default/primary/PrimaryMixer.cpp
+@@ -26,4 +26,18 @@ PrimaryMixer& PrimaryMixer::getInstance() {
+     return gInstance;
+ }
+ 
++ndk::ScopedAStatus PrimaryMixer::setBtScoRoute(bool enable, bool isInput) {
++    // Names from mixer_paths_tavil.xml: "voicemmode1-call bt-sco" and
++    // "voip-call bt-sco". We set both voice and voip variants so it works for
++    // CS/VoLTE and VoIP calls alike; absent controls are ignored with a warning.
++    if (!isInput) {
++        (void)setBoolByName("QUAT_MI2S_RX_Voice Mixer VoiceMMode1", enable);
++        (void)setBoolByName("QUAT_MI2S_RX_Voice Mixer Voip", enable);
++    } else {
++        (void)setBoolByName("VoiceMMode1_Tx Mixer QUAT_MI2S_TX_MMode1", enable);
++        (void)setBoolByName("Voip_Tx Mixer QUAT_MI2S_TX_Voip", enable);
++    }
++    return ndk::ScopedAStatus::ok();
++}
++
+ }  // namespace aidl::android::hardware::audio::core::primary
+diff --git a/audio/aidl/default/primary/PrimaryMixer.h b/audio/aidl/default/primary/PrimaryMixer.h
+index 760d42f..5905f3a 100644
+--- a/audio/aidl/default/primary/PrimaryMixer.h
++++ b/audio/aidl/default/primary/PrimaryMixer.h
+@@ -29,6 +29,11 @@ class PrimaryMixer : public alsa::Mixer {
+ 
+     static PrimaryMixer& getInstance();
+ 
++    // beyond1q: route/unroute the DSP voice path (VoiceMMode1) to the BT SCO
++    // backend (QUAT_MI2S). Needed because this port's primary HAL does not use
++    // the legacy audio HAL's mixer-path machinery.
++    ndk::ScopedAStatus setBtScoRoute(bool enable, bool isInput);
++
+   private:
+     PrimaryMixer() : alsa::Mixer(kAlsaCard) {}
+ };
+diff --git a/audio/aidl/default/primary/StreamPrimary.cpp b/audio/aidl/default/primary/StreamPrimary.cpp
+index 8455680..abf8149 100644
+--- a/audio/aidl/default/primary/StreamPrimary.cpp
++++ b/audio/aidl/default/primary/StreamPrimary.cpp
+@@ -152,6 +152,11 @@ ndk::ScopedAStatus StreamPrimary::setConnectedDevices(const ConnectedDevices& de
+         std::lock_guard l(mLock);
+         mAlsaDeviceId = useStubDriver ? kStubDeviceId : getCardAndDeviceId(devices);
+     }
++    // beyond1q: route the DSP voice path to the BT SCO backend (QUAT_MI2S) while
++    // a SCO sink/source is the connected device, and undo it otherwise.
++    const bool btSco = !devices.empty() &&
++            devices[0].type.connection == AudioDeviceDescription::CONNECTION_BT_SCO;
++    (void)primary::PrimaryMixer::getInstance().setBtScoRoute(btSco, mIsInput);
+     if (!devices.empty()) {
+         auto streamDataProcessor = getContext().getStreamDataProcessor().lock();
+         if (streamDataProcessor != nullptr) {
 diff --git a/audio/common/all-versions/default/HidlUtils.cpp b/audio/common/all-versions/default/HidlUtils.cpp
-index c0dcd80ac0..a8276f0842 100644
+index c0dcd80..a8276f0 100644
 --- a/audio/common/all-versions/default/HidlUtils.cpp
 +++ b/audio/common/all-versions/default/HidlUtils.cpp
 @@ -37,6 +37,12 @@ status_t HidlUtils::audioConfigFromHal(const audio_config_t& halConfig, bool, Au
@@ -3370,7 +3466,7 @@ index c0dcd80ac0..a8276f0842 100644
      memset(halConfig, 0, sizeof(audio_config_t));
      halConfig->sample_rate = config.sampleRateHz;
 diff --git a/audio/common/all-versions/default/HidlUtils.h b/audio/common/all-versions/default/HidlUtils.h
-index 844a65117c..967ec7cea4 100644
+index 844a651..967ec7c 100644
 --- a/audio/common/all-versions/default/HidlUtils.h
 +++ b/audio/common/all-versions/default/HidlUtils.h
 @@ -40,7 +40,29 @@ using namespace ::android::hardware::audio::common::COMMON_TYPES_CPP_VERSION;
@@ -3420,7 +3516,7 @@ index 844a65117c..967ec7cea4 100644
      static status_t audioPortToHal(const AudioPort& port, struct audio_port* halPort);
      static status_t audioSourceFromHal(audio_source_t halSource, AudioSource* source);
 diff --git a/audio/common/all-versions/default/HidlUtilsCommon.cpp b/audio/common/all-versions/default/HidlUtilsCommon.cpp
-index bc3d8702c9..78fd20d06c 100644
+index bc3d870..78fd20d 100644
 --- a/audio/common/all-versions/default/HidlUtilsCommon.cpp
 +++ b/audio/common/all-versions/default/HidlUtilsCommon.cpp
 @@ -15,6 +15,7 @@
@@ -3461,7 +3557,7 @@ index bc3d8702c9..78fd20d06c 100644
  }  // namespace COMMON_TYPES_CPP_VERSION
  }  // namespace common
 diff --git a/audio/common/all-versions/default/service/Android.bp b/audio/common/all-versions/default/service/Android.bp
-index e2e0a93798..55d6866871 100644
+index e2e0a93..55d6866 100644
 --- a/audio/common/all-versions/default/service/Android.bp
 +++ b/audio/common/all-versions/default/service/Android.bp
 @@ -38,7 +38,17 @@ android_hardware_audio_config_default {
@@ -3484,7 +3580,7 @@ index e2e0a93798..55d6866871 100644
      vendor: true,
  
 diff --git a/bluetooth/1.0/default/Android.bp b/bluetooth/1.0/default/Android.bp
-index 84a49cf0a7..4f575f55d7 100644
+index 84a49cf..4f575f5 100644
 --- a/bluetooth/1.0/default/Android.bp
 +++ b/bluetooth/1.0/default/Android.bp
 @@ -46,12 +46,22 @@ cc_defaults {
@@ -3523,7 +3619,7 @@ index 84a49cf0a7..4f575f55d7 100644
          "liblog",
          "libcutils",
 diff --git a/bluetooth/1.0/default/android.hardware.bluetooth@1.0-service.rc b/bluetooth/1.0/default/android.hardware.bluetooth@1.0-service.rc
-index def59de566..d7de4d9875 100644
+index def59de..d7de4d9 100644
 --- a/bluetooth/1.0/default/android.hardware.bluetooth@1.0-service.rc
 +++ b/bluetooth/1.0/default/android.hardware.bluetooth@1.0-service.rc
 @@ -4,5 +4,4 @@ service vendor.bluetooth-1-0 /vendor/bin/hw/android.hardware.bluetooth@1.0-servi
@@ -3533,7 +3629,7 @@ index def59de566..d7de4d9875 100644
 -    task_profiles HighPerformance
  
 diff --git a/bluetooth/audio/aidl/default/Android.bp b/bluetooth/audio/aidl/default/Android.bp
-index c2cc681dad..a4f7e58b6f 100644
+index c2cc681..a4f7e58 100644
 --- a/bluetooth/audio/aidl/default/Android.bp
 +++ b/bluetooth/audio/aidl/default/Android.bp
 @@ -9,8 +9,10 @@ package {
@@ -3565,7 +3661,7 @@ index c2cc681dad..a4f7e58b6f 100644
 +    vendor: true,
 +}
 diff --git a/bluetooth/audio/utils/Android.bp b/bluetooth/audio/utils/Android.bp
-index 4e247606db..eed5a2f5d3 100644
+index 4e24760..eed5a2f 100644
 --- a/bluetooth/audio/utils/Android.bp
 +++ b/bluetooth/audio/utils/Android.bp
 @@ -35,7 +35,9 @@ cc_library_shared {
@@ -3580,7 +3676,7 @@ index 4e247606db..eed5a2f5d3 100644
      srcs: [
          "aidl_session/BluetoothAudioCodecs.cpp",
 diff --git a/bluetooth/bluetooth_hal/Android.bp b/bluetooth/bluetooth_hal/Android.bp
-index 93683204b5..6fe96b39a4 100644
+index 9368320..6fe96b3 100644
 --- a/bluetooth/bluetooth_hal/Android.bp
 +++ b/bluetooth/bluetooth_hal/Android.bp
 @@ -735,3 +735,44 @@ cc_test {
@@ -3629,7 +3725,7 @@ index 93683204b5..6fe96b39a4 100644
 +    ],
 +}
 diff --git a/bluetooth/bluetooth_hal/chip/chip_provisioner.cc b/bluetooth/bluetooth_hal/chip/chip_provisioner.cc
-index 41f3aeaefc..116e181b0b 100644
+index 41f3aea..116e181 100644
 --- a/bluetooth/bluetooth_hal/chip/chip_provisioner.cc
 +++ b/bluetooth/bluetooth_hal/chip/chip_provisioner.cc
 @@ -59,7 +59,19 @@ constexpr char kRandGenBdaddrPath[] =
@@ -3685,7 +3781,7 @@ index 41f3aeaefc..116e181b0b 100644
        }
        files_completed++;
 diff --git a/bluetooth/bluetooth_hal/config/hal_config_loader.cc b/bluetooth/bluetooth_hal/config/hal_config_loader.cc
-index fa03a0730b..77cbf8de64 100644
+index fa03a07..77cbf8d 100644
 --- a/bluetooth/bluetooth_hal/config/hal_config_loader.cc
 +++ b/bluetooth/bluetooth_hal/config/hal_config_loader.cc
 @@ -237,8 +237,43 @@ bool HalConfigLoaderImpl::IsTranportFallbackEnabled() const {
@@ -3735,7 +3831,7 @@ index fa03a0730b..77cbf8de64 100644
  
  bool HalConfigLoaderImpl::IsBtSnoopLogFullModeOn() const {
 diff --git a/bluetooth/bluetooth_hal/hci_router.cc b/bluetooth/bluetooth_hal/hci_router.cc
-index c83c42c82f..e47516b735 100644
+index c83c42c..e47516b 100644
 --- a/bluetooth/bluetooth_hal/hci_router.cc
 +++ b/bluetooth/bluetooth_hal/hci_router.cc
 @@ -128,8 +128,22 @@ class TxTask {
@@ -3764,7 +3860,7 @@ index c83c42c82f..e47516b735 100644
    ~TxHandler() { SetBusy(false); }
 diff --git a/bluetooth/bluetooth_hal/service/bluetooth-service-bt.rc b/bluetooth/bluetooth_hal/service/bluetooth-service-bt.rc
 new file mode 100644
-index 0000000000..fbd7d74305
+index 0000000..fbd7d74
 --- /dev/null
 +++ b/bluetooth/bluetooth_hal/service/bluetooth-service-bt.rc
 @@ -0,0 +1,6 @@
@@ -3776,7 +3872,7 @@ index 0000000000..fbd7d74305
 +    task_profiles HighPerformance
 diff --git a/bluetooth/bluetooth_hal/service/bluetooth-service-bt.xml b/bluetooth/bluetooth_hal/service/bluetooth-service-bt.xml
 new file mode 100644
-index 0000000000..bb05995c98
+index 0000000..bb05995
 --- /dev/null
 +++ b/bluetooth/bluetooth_hal/service/bluetooth-service-bt.xml
 @@ -0,0 +1,6 @@
@@ -3788,7 +3884,7 @@ index 0000000000..bb05995c98
 +</manifest>
 diff --git a/bluetooth/bluetooth_hal/service/service_main.cpp b/bluetooth/bluetooth_hal/service/service_main.cpp
 new file mode 100644
-index 0000000000..0d84d89ba8
+index 0000000..0d84d89
 --- /dev/null
 +++ b/bluetooth/bluetooth_hal/service/service_main.cpp
 @@ -0,0 +1,60 @@
@@ -3853,7 +3949,7 @@ index 0000000000..0d84d89ba8
 +    return 0;
 +}
 diff --git a/camera/device/1.0/default/Android.bp b/camera/device/1.0/default/Android.bp
-index 65891df35a..d85f8f0ae9 100644
+index 65891df..1fd3b7f 100644
 --- a/camera/device/1.0/default/Android.bp
 +++ b/camera/device/1.0/default/Android.bp
 @@ -14,6 +14,9 @@ cc_library_shared {
@@ -3866,8 +3962,34 @@ index 65891df35a..d85f8f0ae9 100644
      ],
      shared_libs: [
          "libhidlbase",
+@@ -43,3 +46,25 @@ cc_library_shared {
+     ],
+     export_include_dirs: ["."],
+ }
++
++// beyond1q: stock vendor blob (ABI required by the prebuilt Samsung camera HAL).
++cc_prebuilt_library_shared {
++    name: "camera.device@1.0-impl",
++    prefer: true,
++    proprietary: true,
++    export_include_dirs: ["."],
++    header_libs: [ "media_plugin_headers", ],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_camera_device_1_0_impl/arm64/camera.device@1.0-impl.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_camera_device_1_0_impl/arm/camera.device@1.0-impl.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}
 diff --git a/camera/device/1.0/default/CameraDevice.cpp b/camera/device/1.0/default/CameraDevice.cpp
-index 80733d1908..62c450f7fe 100644
+index 80733d1..62c450f 100644
 --- a/camera/device/1.0/default/CameraDevice.cpp
 +++ b/camera/device/1.0/default/CameraDevice.cpp
 @@ -115,6 +115,7 @@ CameraDevice::CameraDevice(
@@ -3880,7 +4002,7 @@ index 80733d1908..62c450f7fe 100644
      if (mDevice != nullptr) {
 diff --git a/camera/device/1.0/default/CameraDeviceAbiCompat.cpp b/camera/device/1.0/default/CameraDeviceAbiCompat.cpp
 new file mode 100644
-index 0000000000..b22a819155
+index 0000000..b22a819
 --- /dev/null
 +++ b/camera/device/1.0/default/CameraDeviceAbiCompat.cpp
 @@ -0,0 +1,66 @@
@@ -3951,7 +4073,7 @@ index 0000000000..b22a819155
 +
 +#endif
 diff --git a/camera/device/3.2/default/Android.bp b/camera/device/3.2/default/Android.bp
-index c14f9df58d..ef958c7c6e 100644
+index c14f9df..f61baea 100644
 --- a/camera/device/3.2/default/Android.bp
 +++ b/camera/device/3.2/default/Android.bp
 @@ -20,6 +20,9 @@ cc_library_shared {
@@ -3964,9 +4086,34 @@ index c14f9df58d..ef958c7c6e 100644
      ],
      shared_libs: [
          "libhidlbase",
+@@ -45,3 +48,24 @@ cc_library_shared {
+         "libfmq",
+     ],
+ }
++
++// beyond1q: stock vendor blob (CamX pipeline ABI).
++cc_prebuilt_library_shared {
++    name: "camera.device@3.2-impl",
++    prefer: true,
++    proprietary: true,
++    export_include_dirs: ["."],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_camera_device_3_2-impl/arm64/camera.device@3.2-impl.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_camera_device_3_2-impl/arm/camera.device@3.2-impl.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}
 diff --git a/camera/device/3.2/default/CameraSessionAbiCompat.cpp b/camera/device/3.2/default/CameraSessionAbiCompat.cpp
 new file mode 100644
-index 0000000000..a99b59ef47
+index 0000000..a99b59e
 --- /dev/null
 +++ b/camera/device/3.2/default/CameraSessionAbiCompat.cpp
 @@ -0,0 +1,35 @@
@@ -4005,8 +4152,157 @@ index 0000000000..a99b59ef47
 +    "_ZN7android8hardware6camera6device4V3_214implementation19CameraDeviceSession39overrideResultForPrecaptureCancelLockedERKNS5_23AETriggerCancelOverrideEPNS1_6common4V1_06helper14CameraMetadataE:\n"
 +    "  b _ZN7android8hardware6camera6device4V3_214implementation19CameraDeviceSession39overrideResultForPrecaptureCancelLockedERKNS5_23AETriggerCancelOverrideEPNS1_6common6helper14CameraMetadataE\n"
 +    ".size _ZN7android8hardware6camera6device4V3_214implementation19CameraDeviceSession39overrideResultForPrecaptureCancelLockedERKNS5_23AETriggerCancelOverrideEPNS1_6common4V1_06helper14CameraMetadataE, .-_ZN7android8hardware6camera6device4V3_214implementation19CameraDeviceSession39overrideResultForPrecaptureCancelLockedERKNS5_23AETriggerCancelOverrideEPNS1_6common4V1_06helper14CameraMetadataE\n");
+diff --git a/camera/device/3.3/default/Android.bp b/camera/device/3.3/default/Android.bp
+index 55a89de..48a4d17 100644
+--- a/camera/device/3.3/default/Android.bp
++++ b/camera/device/3.3/default/Android.bp
+@@ -46,3 +46,24 @@ cc_library_shared {
+         "libfmq",
+     ],
+ }
++
++// beyond1q: stock vendor blob (CamX pipeline ABI).
++cc_prebuilt_library_shared {
++    name: "camera.device@3.3-impl",
++    prefer: true,
++    proprietary: true,
++    export_include_dirs: ["."],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_camera_device_3_3-impl/arm64/camera.device@3.3-impl.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_camera_device_3_3-impl/arm/camera.device@3.3-impl.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}
+diff --git a/camera/device/3.4/default/Android.bp b/camera/device/3.4/default/Android.bp
+index 95bc323..4859844 100644
+--- a/camera/device/3.4/default/Android.bp
++++ b/camera/device/3.4/default/Android.bp
+@@ -117,3 +117,25 @@ cc_library_shared {
+         "libfmq",
+     ],
+ }
++
++// beyond1q: stock vendor blob (CamX pipeline ABI).
++cc_prebuilt_library_shared {
++    name: "camera.device@3.4-impl",
++    prefer: true,
++    vendor: true,
++    proprietary: true,
++    local_include_dirs: ["include/device_v3_4_impl"],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_camera_device_3_4-impl/arm64/camera.device@3.4-impl.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_camera_device_3_4-impl/arm/camera.device@3.4-impl.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}
+diff --git a/camera/device/3.5/default/Android.bp b/camera/device/3.5/default/Android.bp
+index b6dee79..90ed84c9 100644
+--- a/camera/device/3.5/default/Android.bp
++++ b/camera/device/3.5/default/Android.bp
+@@ -116,3 +116,25 @@ cc_library_shared {
+         "libfmq",
+     ],
+ }
++
++// beyond1q: stock vendor blob (CamX pipeline ABI).
++cc_prebuilt_library_shared {
++    name: "camera.device@3.5-impl",
++    prefer: true,
++    vendor: true,
++    proprietary: true,
++    local_include_dirs: ["include/device_v3_5_impl"],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_camera_device_3_5-impl/arm64/camera.device@3.5-impl.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_camera_device_3_5-impl/arm/camera.device@3.5-impl.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}
+diff --git a/camera/provider/2.4/default/Android.bp b/camera/provider/2.4/default/Android.bp
+index c56b54d..ef966ff 100644
+--- a/camera/provider/2.4/default/Android.bp
++++ b/camera/provider/2.4/default/Android.bp
+@@ -239,3 +239,25 @@ cc_binary {
+         "camera.device@3.5-impl_headers",
+     ],
+ }
++
++// beyond1q: stock vendor blob (ABI required by the prebuilt Samsung camera HAL).
++cc_prebuilt_library_shared {
++    name: "android.hardware.camera.provider@2.4-legacy",
++    prefer: true,
++    proprietary: true,
++    export_include_dirs: ["."],
++    header_libs: [ "camera.device@3.4-impl_headers", "camera.device@3.5-impl_headers", ],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_android_hardware_camera_provider_2_4_legacy/arm64/android.hardware.camera.provider@2.4-legacy.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_android_hardware_camera_provider_2_4_legacy/arm/android.hardware.camera.provider@2.4-legacy.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}
+diff --git a/camera/provider/2.5/default/Android.bp b/camera/provider/2.5/default/Android.bp
+index ae0c2f9..78ef0ac 100644
+--- a/camera/provider/2.5/default/Android.bp
++++ b/camera/provider/2.5/default/Android.bp
+@@ -198,3 +198,25 @@ cc_binary {
+         "camera.device@3.6-external-impl_headers",
+     ],
+ }
++
++// beyond1q: stock vendor blob (ABI required by the prebuilt Samsung camera HAL).
++cc_prebuilt_library_shared {
++    name: "android.hardware.camera.provider@2.5-legacy",
++    prefer: true,
++    proprietary: true,
++    export_include_dirs: ["."],
++    header_libs: [ "camera.device@3.4-impl_headers", "camera.device@3.5-impl_headers", ],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_android_hardware_camera_provider_2_5_legacy/arm64/android.hardware.camera.provider@2.5-legacy.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_android_hardware_camera_provider_2_5_legacy/arm/android.hardware.camera.provider@2.5-legacy.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}
 diff --git a/cas/1.2/default/android.hardware.cas@1.2-service.rc b/cas/1.2/default/android.hardware.cas@1.2-service.rc
-index 4b638bc9a8..4245da1b22 100644
+index 4b638bc..4245da1 100644
 --- a/cas/1.2/default/android.hardware.cas@1.2-service.rc
 +++ b/cas/1.2/default/android.hardware.cas@1.2-service.rc
 @@ -3,5 +3,3 @@ service vendor.cas-hal-1-2 /vendor/bin/hw/android.hardware.cas@1.2-service
@@ -4016,7 +4312,7 @@ index 4b638bc9a8..4245da1b22 100644
 -    ioprio rt 4
 -    task_profiles ProcessCapacityHigh
 diff --git a/gatekeeper/aidl/software/Android.bp b/gatekeeper/aidl/software/Android.bp
-index cbd9484cf2..c36b9aaa05 100644
+index cbd9484..c571f44 100644
 --- a/gatekeeper/aidl/software/Android.bp
 +++ b/gatekeeper/aidl/software/Android.bp
 @@ -44,6 +44,57 @@ cc_binary {
@@ -4043,7 +4339,7 @@ index cbd9484cf2..c36b9aaa05 100644
 +// (gatekeeper.default.so -> libcrypto_gk + libQSEEComAPI). Its rc is the only
 +// gatekeeper service definition on the device; the APEX one is not shipped.
 +cc_binary {
-+    name: "avium.gatekeeper-service.vendor",
++    name: "android.hardware.gatekeeper-service.vendor",
 +    cflags: [
 +        "-fvisibility=hidden",
 +        "-Wall",
@@ -4070,8 +4366,8 @@ index cbd9484cf2..c36b9aaa05 100644
 +    ],
 +    static_libs: ["libscrypt_static"],
 +    vendor: true,
-+    init_rc: ["avium.gatekeeper-service.vendor.rc"],
-+    vintf_fragments: ["avium.gatekeeper-service.vendor.xml"],
++    init_rc: ["android.hardware.gatekeeper-service.vendor.rc"],
++    vintf_fragments: ["android.hardware.gatekeeper-service.vendor.xml"],
 +}
 +
  prebuilt_etc {
@@ -4083,7 +4379,7 @@ index cbd9484cf2..c36b9aaa05 100644
  
 +// Avium beyond1q: this APEX is built but NOT installed (see common.mk). Its rc
 +// is deliberately not packaged either - the vendor service
-+// (avium.gatekeeper-service.vendor.rc) is the only IGatekeeper/default
++// (android.hardware.gatekeeper-service.vendor.rc) is the only IGatekeeper/default
 +// definition, because this APEX binary's linker namespace cannot reach
 +// /vendor/lib64/hw and would fall back to the software gatekeeper.
  apex {
@@ -4098,7 +4394,7 @@ index cbd9484cf2..c36b9aaa05 100644
      updatable: false,
      vendor: true,
 diff --git a/gatekeeper/aidl/software/GateKeeper.cpp b/gatekeeper/aidl/software/GateKeeper.cpp
-index 1fc3682a80..946cb3aebe 100644
+index 1fc3682..946cb3a 100644
 --- a/gatekeeper/aidl/software/GateKeeper.cpp
 +++ b/gatekeeper/aidl/software/GateKeeper.cpp
 @@ -16,9 +16,15 @@
@@ -4295,7 +4591,7 @@ index 1fc3682a80..946cb3aebe 100644
 +
  }  // namespace aidl::android::hardware::gatekeeper
 diff --git a/gatekeeper/aidl/software/GateKeeper.h b/gatekeeper/aidl/software/GateKeeper.h
-index 1327fad793..06a8c00514 100644
+index 1327fad..06a8c00 100644
 --- a/gatekeeper/aidl/software/GateKeeper.h
 +++ b/gatekeeper/aidl/software/GateKeeper.h
 @@ -18,6 +18,12 @@
@@ -4349,7 +4645,7 @@ index 1327fad793..06a8c00514 100644
 +
  }  // namespace aidl::android::hardware::gatekeeper
 diff --git a/gatekeeper/aidl/software/android.hardware.gatekeeper-service.nonsecure.rc b/gatekeeper/aidl/software/android.hardware.gatekeeper-service.nonsecure.rc
-index d361730d0a..eea23e2148 100644
+index d361730..eea23e2 100644
 --- a/gatekeeper/aidl/software/android.hardware.gatekeeper-service.nonsecure.rc
 +++ b/gatekeeper/aidl/software/android.hardware.gatekeeper-service.nonsecure.rc
 @@ -1,4 +1,18 @@
@@ -4372,12 +4668,12 @@ index d361730d0a..eea23e2148 100644
 +# namespace does not include /vendor/${LIB}/hw.
 +on early-init
 +    setprop persist.vendor.gatekeeper.soft 0
-diff --git a/gatekeeper/aidl/software/avium.gatekeeper-service.vendor.rc b/gatekeeper/aidl/software/avium.gatekeeper-service.vendor.rc
+diff --git a/gatekeeper/aidl/software/android.hardware.gatekeeper-service.vendor.rc b/gatekeeper/aidl/software/android.hardware.gatekeeper-service.vendor.rc
 new file mode 100644
-index 0000000000..67a37a7df3
+index 0000000..aeef035
 --- /dev/null
-+++ b/gatekeeper/aidl/software/avium.gatekeeper-service.vendor.rc
-@@ -0,0 +1,38 @@
++++ b/gatekeeper/aidl/software/android.hardware.gatekeeper-service.vendor.rc
+@@ -0,0 +1,45 @@
 +# Avium beyond1q: the ONLY gatekeeper service definition on the device.
 +#
 +# Replaces the com.android.hardware.gatekeeper.nonsecure APEX service, which
@@ -4388,7 +4684,7 @@ index 0000000000..67a37a7df3
 +#
 +# This binary lives in /vendor/bin/hw, whose namespace does include
 +# /vendor/${LIB}/hw, so GateKeeper.cpp's absolute-path dlopen succeeds.
-+service vendor.gatekeeper_nonsecure /vendor/bin/hw/avium.gatekeeper-service.vendor
++service vendor.gatekeeper_nonsecure /vendor/bin/hw/android.hardware.gatekeeper-service.vendor
 +    class early_hal
 +    user system
 +    # drmrpc (gid 1026) is required: /dev/qseecom is system:drmrpc and the TEE
@@ -4416,11 +4712,18 @@ index 0000000000..67a37a7df3
 +# so seed it here every boot.
 +on early-init
 +    setprop persist.vendor.gatekeeper.soft 0
-diff --git a/gatekeeper/aidl/software/avium.gatekeeper-service.vendor.xml b/gatekeeper/aidl/software/avium.gatekeeper-service.vendor.xml
++    # Samsung MDFPP TEE gatekeeper (DrmLibFs) needs a writable spool dir.  The
++    # stock HAL rc pre-created it; the avium rc never did, so after a /data
++    # wipe the HAL's mkdir(/data/vendor/gatekeeper) fails with EACCES (parent
++    # /data/vendor is root:root 0771 and the HAL runs as uid system) and every
++    # unlock dies with "gatekeeperd: verify transaction failed". Create it as
++    # the stock HAL did: 0770 system system.
++    mkdir /data/vendor/gatekeeper 0770 system system
+diff --git a/gatekeeper/aidl/software/android.hardware.gatekeeper-service.vendor.xml b/gatekeeper/aidl/software/android.hardware.gatekeeper-service.vendor.xml
 new file mode 100644
-index 0000000000..c35421ea27
+index 0000000..c35421e
 --- /dev/null
-+++ b/gatekeeper/aidl/software/avium.gatekeeper-service.vendor.xml
++++ b/gatekeeper/aidl/software/android.hardware.gatekeeper-service.vendor.xml
 @@ -0,0 +1,10 @@
 +<manifest version="1.0" type="device">
 +    <hal format="aidl">
@@ -4433,7 +4736,7 @@ index 0000000000..c35421ea27
 +    </hal>
 +</manifest>
 diff --git a/gatekeeper/aidl/software/service.cpp b/gatekeeper/aidl/software/service.cpp
-index beef8c41dd..d76473e722 100644
+index beef8c4..d76473e 100644
 --- a/gatekeeper/aidl/software/service.cpp
 +++ b/gatekeeper/aidl/software/service.cpp
 @@ -20,28 +20,93 @@
@@ -4538,7 +4841,7 @@ index beef8c41dd..d76473e722 100644
      return -1;  // Should never get here.
  }
 diff --git a/graphics/composer/2.1/default/android.hardware.graphics.composer@2.1-service.rc b/graphics/composer/2.1/default/android.hardware.graphics.composer@2.1-service.rc
-index c8fccdce20..fc0601bba1 100644
+index c8fccdc..fc0601b 100644
 --- a/graphics/composer/2.1/default/android.hardware.graphics.composer@2.1-service.rc
 +++ b/graphics/composer/2.1/default/android.hardware.graphics.composer@2.1-service.rc
 @@ -5,4 +5,3 @@ service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@
@@ -4547,7 +4850,7 @@ index c8fccdce20..fc0601bba1 100644
      onrestart restart surfaceflinger
 -    task_profiles ServiceCapacityLow
 diff --git a/health/aidl/default/Android.bp b/health/aidl/default/Android.bp
-index cc5d0a05b0..cec4fd4930 100644
+index cc5d0a0..d043db9 100644
 --- a/health/aidl/default/Android.bp
 +++ b/health/aidl/default/Android.bp
 @@ -98,7 +98,7 @@ cc_library_static {
@@ -4559,7 +4862,7 @@ index cc5d0a05b0..cec4fd4930 100644
      recovery_available: true,
      export_include_dirs: ["include"],
      export_static_lib_headers: [
-@@ -151,6 +151,30 @@ cc_binary {
+@@ -151,6 +151,31 @@ cc_binary {
      init_rc: ["android.hardware.health-service.example.rc"],
      overrides: ["charger"],
  }
@@ -4573,7 +4876,8 @@ index cc5d0a05b0..cec4fd4930 100644
 +// carries vintf_fragments which soong list-override cannot clear, and the
 +// vendor example module already owns the fragment.
 +cc_binary {
-+    name: "android.hardware.health-service.avium",
++    name: "android.hardware.health-service.system",
++    stem: "android.hardware.health-service",
 +    relative_install_path: "hw",
 +    defaults: [
 +        "libhealth_aidl_common_defaults",
@@ -4584,13 +4888,13 @@ index cc5d0a05b0..cec4fd4930 100644
 +        "libcharger_sysprop",
 +    ],
 +    srcs: ["main.cpp"],
-+    init_rc: ["android.hardware.health-service.avium.rc"],
++    init_rc: ["android.hardware.health-service.rc"],
 +}
 +
  
  cc_binary {
      name: "android.hardware.health-service.example_recovery",
-@@ -207,3 +231,16 @@ cc_fuzz {
+@@ -207,3 +232,16 @@ cc_fuzz {
          ],
      },
  }
@@ -4598,8 +4902,8 @@ index cc5d0a05b0..cec4fd4930 100644
 +// v132bw25: A16 fsgen requires module-based fragment references (the file-path
 +// vintf_fragments property is rejected for filesystem-referenced modules).
 +vintf_fragment {
-+    name: "android.hardware.health-service.avium.xml",
-+    src: "android.hardware.health-service.avium.xml",
++    name: "android.hardware.health-service.xml",
++    src: "android.hardware.health-service.xml",
 +    // v132bw27: install into /vendor/etc/vintf/manifest/ - the merged DEVICE
 +    // manifest is assembled from the VENDOR side (hwsM/SM FragmentSource);
 +    // the previous system-partition placement (v132bw26) hung the device
@@ -4607,24 +4911,24 @@ index cc5d0a05b0..cec4fd4930 100644
 +    // from vendor modules.
 +    vendor: true,
 +}
-diff --git a/health/aidl/default/android.hardware.health-service.avium.rc b/health/aidl/default/android.hardware.health-service.avium.rc
+diff --git a/health/aidl/default/android.hardware.health-service.rc b/health/aidl/default/android.hardware.health-service.rc
 new file mode 100644
-index 0000000000..1c47b14e03
+index 0000000..efea1f5
 --- /dev/null
-+++ b/health/aidl/default/android.hardware.health-service.avium.rc
++++ b/health/aidl/default/android.hardware.health-service.rc
 @@ -0,0 +1,7 @@
-+service avium.health-default /system/bin/hw/android.hardware.health-service.avium
++service android.hardware.health-service /system/bin/hw/android.hardware.health-service
 +    class hal
 +    user system
 +    group system
 +    capabilities WAKE_ALARM BLOCK_SUSPEND
 +    rlimit nice 0 0
 +    seclabel u:r:avium_health:s0
-diff --git a/health/aidl/default/android.hardware.health-service.avium.xml b/health/aidl/default/android.hardware.health-service.avium.xml
+diff --git a/health/aidl/default/android.hardware.health-service.xml b/health/aidl/default/android.hardware.health-service.xml
 new file mode 100644
-index 0000000000..8ddfbdaaee
+index 0000000..8ddfbda
 --- /dev/null
-+++ b/health/aidl/default/android.hardware.health-service.avium.xml
++++ b/health/aidl/default/android.hardware.health-service.xml
 @@ -0,0 +1,7 @@
 +<manifest version="1.0" type="device">
 +    <hal format="aidl">
@@ -4634,7 +4938,7 @@ index 0000000000..8ddfbdaaee
 +    </hal>
 +</manifest>
 diff --git a/keymaster/4.0/default/Android.bp b/keymaster/4.0/default/Android.bp
-index 702a7160bd..f5fd5903ca 100644
+index 702a716..f5fd590 100644
 --- a/keymaster/4.0/default/Android.bp
 +++ b/keymaster/4.0/default/Android.bp
 @@ -28,7 +28,9 @@ cc_binary {
@@ -4648,8 +4952,36 @@ index 702a7160bd..f5fd5903ca 100644
      srcs: ["service.cpp"],
  
      shared_libs: [
+diff --git a/keymaster/4.0/support/Android.bp b/keymaster/4.0/support/Android.bp
+index efb64c3..20affa9 100644
+--- a/keymaster/4.0/support/Android.bp
++++ b/keymaster/4.0/support/Android.bp
+@@ -25,6 +25,9 @@ package {
+ 
+ cc_library {
+     name: "libkeymaster4support",
++    // The TEE prebuilt (device/samsung/sm8150-common/tee_keymaster) installs
++    // the original name; keep the AOSP artifact out of its way.
++    stem: "libkeymaster4support.aosp",
+     vendor_available: true,
+     cflags: [
+         "-Wall",
+diff --git a/keymaster/4.1/support/Android.bp b/keymaster/4.1/support/Android.bp
+index fe0d07d..a4bf347 100644
+--- a/keymaster/4.1/support/Android.bp
++++ b/keymaster/4.1/support/Android.bp
+@@ -25,6 +25,9 @@ package {
+ 
+ cc_library {
+     name: "libkeymaster4_1support",
++    // The TEE prebuilt (device/samsung/sm8150-common/tee_keymaster) installs
++    // the original name; keep the AOSP artifact out of its way.
++    stem: "libkeymaster4_1support.aosp",
+     vendor_available: true,
+     cflags: [
+         "-Wall",
 diff --git a/radio/aidl/compat/libradiocompat/Android.bp b/radio/aidl/compat/libradiocompat/Android.bp
-index 04aed77c93..f72a9d6e8f 100644
+index 04aed77..463ae7a 100644
 --- a/radio/aidl/compat/libradiocompat/Android.bp
 +++ b/radio/aidl/compat/libradiocompat/Android.bp
 @@ -112,3 +112,88 @@ cc_library {
@@ -4657,21 +4989,21 @@ index 04aed77c93..f72a9d6e8f 100644
      export_include_dirs: ["include"],
  }
 +
-+// Avium beyond1q: system variant of the radio compat library. The A16
++// beyond1q: system variant of the radio compat library. The A16
 +// telephony stack (radio UID, system side) looks for the AIDL IRadio* on
 +// /dev/binder; a vendor-domain compat service registers on vndbinder which
 +// system_server never sees (no vendor-AIDL bridge on this bp4a base). This
 +// twin drops vendor:true so the system-domain service can link it.
 +cc_library {
-+    name: "android.hardware.radio-library.compat.avium",
++    name: "android.hardware.radio-library.compat.system",
 +    defaults: ["android.hardware.radio-library.aidl_deps"],
 +    // NOTE: no relative_install_path here. The service binary lives in
 +    // /system/bin/hw and links this library through DT_NEEDED, so the
 +    // linker resolves it from the default namespace search path
 +    // (/system/lib64). Installing it under /system/lib64/hw made every
 +    // start fail with:
-+    //   CANNOT LINK EXECUTABLE ...radio-service.compat.avium:
-+    //   library "android.hardware.radio-library.compat.avium.so" not found
++    //   CANNOT LINK EXECUTABLE ...radio-service.compat.system:
++    //   library "android.hardware.radio-library.compat.system.so" not found
 +    cflags: [
 +        "-Wall",
 +        "-Wextra",
@@ -4742,7 +5074,7 @@ index 04aed77c93..f72a9d6e8f 100644
 +    export_include_dirs: ["include"],
 +}
 diff --git a/radio/aidl/compat/libradiocompat/CallbackManager.cpp b/radio/aidl/compat/libradiocompat/CallbackManager.cpp
-index 77e94af4e6..77652c6c0d 100644
+index 77e94af..ad2cbf3 100644
 --- a/radio/aidl/compat/libradiocompat/CallbackManager.cpp
 +++ b/radio/aidl/compat/libradiocompat/CallbackManager.cpp
 @@ -33,7 +33,7 @@ namespace android::hardware::radio::compat {
@@ -4759,7 +5091,7 @@ index 77e94af4e6..77652c6c0d 100644
          mHidlHal->setResponseFunctions(mRadioResponse, mRadioIndication).assertOk();
          mDelayedSetterDeadline = std::nullopt;
 +        lock.unlock();
-+        // Avium beyond1q: Samsung's rild only starts the modem's network search
++        // beyond1q: Samsung's rild only starts the modem's network search
 +        // when it receives an explicit setNetworkSelectionModeAutomatic request
 +        // (OneUI's telephony always sends one right after radio power-on). AOSP
 +        // telephony skips it because QUERY_NETWORK_SELECTION_MODE already
@@ -4779,7 +5111,7 @@ index 77e94af4e6..77652c6c0d 100644
      LOG(INFO) << "CallbackManager: delay thread destroyed";
  }
 diff --git a/radio/aidl/compat/libradiocompat/RadioCompatBase.cpp b/radio/aidl/compat/libradiocompat/RadioCompatBase.cpp
-index 2a2d7a36e9..672a8d3bd7 100644
+index 2a2d7a3..672a8d3 100644
 --- a/radio/aidl/compat/libradiocompat/RadioCompatBase.cpp
 +++ b/radio/aidl/compat/libradiocompat/RadioCompatBase.cpp
 @@ -20,7 +20,7 @@
@@ -4792,7 +5124,7 @@ index 2a2d7a36e9..672a8d3bd7 100644
      : mContext(context),
        mHal1_5(hidlHal),
 diff --git a/radio/aidl/compat/libradiocompat/data/RadioData.cpp b/radio/aidl/compat/libradiocompat/data/RadioData.cpp
-index 33e79fea0b..205467ace6 100644
+index 33e79fe..205467a 100644
 --- a/radio/aidl/compat/libradiocompat/data/RadioData.cpp
 +++ b/radio/aidl/compat/libradiocompat/data/RadioData.cpp
 @@ -107,7 +107,7 @@ ScopedAStatus RadioData::setDataAllowed(int32_t serial, bool allow) {
@@ -4826,15 +5158,62 @@ index 33e79fea0b..205467ace6 100644
      }
      return ok();
  }
+diff --git a/radio/aidl/compat/libradiocompat/data/RadioIndication-data.cpp b/radio/aidl/compat/libradiocompat/data/RadioIndication-data.cpp
+index 602bb39..34a8f49 100644
+--- a/radio/aidl/compat/libradiocompat/data/RadioIndication-data.cpp
++++ b/radio/aidl/compat/libradiocompat/data/RadioIndication-data.cpp
+@@ -43,10 +43,10 @@ Return<void> RadioIndication::dataCallListChanged(V1_0::RadioIndicationType type
+     return {};
+ }
+ 
+-Return<void> RadioIndication::dataCallListChanged_1_4(V1_0::RadioIndicationType type,
+-                                                      const hidl_vec<V1_4::SetupDataCallResult>&) {
++Return<void> RadioIndication::dataCallListChanged_1_4(
++        V1_0::RadioIndicationType type, const hidl_vec<V1_4::SetupDataCallResult>& dcList) {
+     LOG_CALL << type;
+-    LOG(ERROR) << "IRadio HAL 1.4 not supported";
++    dataCb()->dataCallListChanged(toAidl(type), toAidl(dcList));
+     return {};
+ }
+ 
+diff --git a/radio/aidl/compat/libradiocompat/data/RadioResponse-data.cpp b/radio/aidl/compat/libradiocompat/data/RadioResponse-data.cpp
+index 0bfa2df..edbbdd2 100644
+--- a/radio/aidl/compat/libradiocompat/data/RadioResponse-data.cpp
++++ b/radio/aidl/compat/libradiocompat/data/RadioResponse-data.cpp
+@@ -63,9 +63,10 @@ Return<void> RadioResponse::getDataCallListResponse(const V1_0::RadioResponseInf
+ }
+ 
+ Return<void> RadioResponse::getDataCallListResponse_1_4(
+-        const V1_0::RadioResponseInfo& info, const hidl_vec<V1_4::SetupDataCallResult>&) {
++        const V1_0::RadioResponseInfo& info,
++        const hidl_vec<V1_4::SetupDataCallResult>& dcResponse) {
+     LOG_CALL << info.serial;
+-    LOG(ERROR) << "IRadio HAL 1.4 not supported";
++    dataCb()->getDataCallListResponse(toAidl(info), toAidl(dcResponse));
+     return {};
+ }
+ 
+@@ -142,9 +143,9 @@ Return<void> RadioResponse::setupDataCallResponse(const V1_0::RadioResponseInfo&
+ }
+ 
+ Return<void> RadioResponse::setupDataCallResponse_1_4(const V1_0::RadioResponseInfo& info,
+-                                                      const V1_4::SetupDataCallResult&) {
++                                                      const V1_4::SetupDataCallResult& dcResponse) {
+     LOG_CALL << info.serial;
+-    LOG(ERROR) << "IRadio HAL 1.0 not supported";
++    dataCb()->setupDataCallResponse(toAidl(info), toAidl(dcResponse));
+     return {};
+ }
+ 
 diff --git a/radio/aidl/compat/libradiocompat/data/structs.cpp b/radio/aidl/compat/libradiocompat/data/structs.cpp
-index 47f1f86320..c72a7bb6b2 100644
+index 47f1f86..6d5e160 100644
 --- a/radio/aidl/compat/libradiocompat/data/structs.cpp
 +++ b/radio/aidl/compat/libradiocompat/data/structs.cpp
 @@ -49,6 +49,43 @@ V1_5::DataProfileInfo toHidl(const aidl::DataProfileInfo& info) {
      };
  }
  
-+// Avium beyond1q: V1_4 flavor of the DataProfileInfo conversion (a 1.4-only
++// beyond1q: V1_4 flavor of the DataProfileInfo conversion (a 1.4-only
 +// radio HAL cannot accept the V1_5 struct). Same fields; ApnTypes uses the
 +// V1_0 bitfield because V1_5::ApnTypes only adds NGRAN-related values that a
 +// 1.4 HAL cannot consume anyway.
@@ -4860,7 +5239,7 @@ index 47f1f86320..c72a7bb6b2 100644
 +    };
 +}
 +
-+// Avium beyond1q: vec conversion for the 1.4-only radio HAL path.
++// beyond1q: vec conversion for the 1.4-only radio HAL path.
 +
 +hidl_vec<V1_4::DataProfileInfo> toHidlV1_4vec(
 +        const std::vector<aidl::DataProfileInfo>& profiles) {
@@ -4874,8 +5253,51 @@ index 47f1f86320..c72a7bb6b2 100644
  V1_5::LinkAddress toHidl(const aidl::LinkAddress& addr) {
      return {
              .address = addr.address,
+@@ -147,6 +184,42 @@ static std::variant<bool, aidl::EpsQos, aidl::NrQos> toAidl(const V1_6::Qos& qos
+     return false;
+ }
+ 
++// beyond1q: HIDL 1.4 carries plain "addr/prefix" strings, while the AIDL
++// SetupDataCallResult wants LinkAddress parcels. -1 in the timestamps means
++// "not available", which is the documented value for a HAL that cannot report
++// address lifetimes.
++static aidl::LinkAddress toAidlV1_4LinkAddress(const hidl_string& addr) {
++    return {
++            .address = addr,
++            .addressProperties = aidl::LinkAddress::ADDRESS_PROPERTY_NONE,
++            .deprecationTime = -1,
++            .expirationTime = -1,
++    };
++}
++
++aidl::SetupDataCallResult toAidl(const V1_4::SetupDataCallResult& res) {
++    std::vector<aidl::LinkAddress> addresses;
++    addresses.reserve(res.addresses.size());
++    for (const auto& addr : res.addresses) {
++        addresses.push_back(toAidlV1_4LinkAddress(addr));
++    }
++    return {
++            .cause = aidl::DataCallFailCause(res.cause),
++            .suggestedRetryTime = res.suggestedRetryTime,
++            .cid = res.cid,
++            .active = static_cast<int32_t>(res.active),
++            .type = aidl::PdpProtocolType(res.type),
++            .ifname = res.ifname,
++            .addresses = addresses,
++            .dnses = toAidl(res.dnses),
++            .gateways = toAidl(res.gateways),
++            .pcscf = toAidl(res.pcscf),
++            // 1.4 reports a single MTU; use it for both families.
++            .mtuV4 = res.mtu,
++            .mtuV6 = res.mtu,
++    };
++}
++
+ aidl::SetupDataCallResult toAidl(const V1_5::SetupDataCallResult& res) {
+     return {
+             .cause = aidl::DataCallFailCause(res.cause),
 diff --git a/radio/aidl/compat/libradiocompat/data/structs.h b/radio/aidl/compat/libradiocompat/data/structs.h
-index 60fad57f51..3b3006921a 100644
+index 60fad57..6aef777 100644
 --- a/radio/aidl/compat/libradiocompat/data/structs.h
 +++ b/radio/aidl/compat/libradiocompat/data/structs.h
 @@ -19,6 +19,7 @@
@@ -4892,7 +5314,7 @@ index 60fad57f51..3b3006921a 100644
  
 +
  namespace android::hardware::radio::compat {
-+// Avium beyond1q: AIDL LinkAddress -> 1.4-style plain address string.
++// beyond1q: AIDL LinkAddress -> 1.4-style plain address string.
 +inline hidl_vec<hidl_string> toHidlStrings(
 +        const std::vector<::aidl::android::hardware::radio::data::LinkAddress>& addrs) {
 +    hidl_vec<hidl_string> out(addrs.size());
@@ -4910,14 +5332,129 @@ index 60fad57f51..3b3006921a 100644
 +}
  
  V1_5::DataProfileInfo toHidl(const ::aidl::android::hardware::radio::data::DataProfileInfo& info);
-+// Avium beyond1q: V1_4 overload for a 1.4-only radio HAL (Samsung rild).
++// beyond1q: V1_4 overload for a 1.4-only radio HAL (Samsung rild).
 +V1_4::DataProfileInfo toHidlV1_4(const ::aidl::android::hardware::radio::data::DataProfileInfo& info);
 +hidl_vec<V1_4::DataProfileInfo> toHidlV1_4vec(const std::vector<::aidl::android::hardware::radio::data::DataProfileInfo>& profiles);
  
  V1_5::LinkAddress toHidl(const ::aidl::android::hardware::radio::data::LinkAddress& addr);
  
+@@ -48,6 +69,12 @@ V1_6::OsAppId toHidl(const ::aidl::android::hardware::radio::data::OsAppId& appI
+ 
+ ::aidl::android::hardware::radio::data::SetupDataCallResult  //
+ toAidl(const V1_5::SetupDataCallResult& res);
++// beyond1q: response-side conversion for a 1.4-only radio HAL (Samsung
++// rild registers IRadio up to 1.4 only, per lshal). Without this the 1.4
++// responses are dropped as "not supported" and every SETUP_DATA_CALL stays
++// pending forever in the framework.
++::aidl::android::hardware::radio::data::SetupDataCallResult  //
++toAidl(const V1_4::SetupDataCallResult& res);
+ ::aidl::android::hardware::radio::data::SetupDataCallResult  //
+ toAidl(const V1_6::SetupDataCallResult& res);
+ 
+diff --git a/radio/aidl/compat/libradiocompat/ims/RadioIms.cpp b/radio/aidl/compat/libradiocompat/ims/RadioIms.cpp
+index 307815a..e205586 100644
+--- a/radio/aidl/compat/libradiocompat/ims/RadioIms.cpp
++++ b/radio/aidl/compat/libradiocompat/ims/RadioIms.cpp
+@@ -16,6 +16,8 @@
+ 
+ #include <libradiocompat/RadioIms.h>
+ 
++#include <optional>
++
+ #include "commonStructs.h"
+ #include "debug.h"
+ 
+@@ -27,59 +29,78 @@ namespace android::hardware::radio::compat {
+ 
+ using ::ndk::ScopedAStatus;
+ namespace aidl = ::aidl::android::hardware::radio::ims;
++namespace radio = ::aidl::android::hardware::radio;
+ constexpr auto ok = &ScopedAStatus::ok;
+ 
++namespace {
++
++radio::RadioResponseInfo okResponse(int32_t serial) {
++    return {
++            .type = radio::RadioResponseType::SOLICITED,
++            .serial = serial,
++            .error = radio::RadioError::NONE,
++    };
++}
++
++}  // namespace
++
+ std::shared_ptr<aidl::IRadioImsResponse> RadioIms::respond() {
+     return mCallbackManager->response().imsCb();
+ }
+ 
++// beyond1q: Samsung's rild is a HIDL 1.4 HAL with no IRadioIms. The
++// modem still moves IMS traffic through its own IPC (IMS_DEDICATED_BEARER_INFO
++// / QMI QoS), but ImsPhoneCallTracker gates startImsTraffic on radio HAL 2.0.
++// Publishing this stub as AIDL IRadioIms raises the IMS HAL to 2.0 and lets the
++// vendor ImsStack get onReady() instead of timing out in QosReserveFailed
++// (ImsReasonInfo 145).
+ ScopedAStatus RadioIms::setSrvccCallInfo(
+         int32_t serial, const std::vector<aidl::SrvccCall>& /*srvccCalls*/) {
+     LOG_CALL << serial;
+-    LOG(ERROR) << " setSrvccCallInfo is unsupported by HIDL HALs";
++    if (auto cb = respond()) cb->setSrvccCallInfoResponse(okResponse(serial));
+     return ok();
+ }
+ ScopedAStatus RadioIms::updateImsRegistrationInfo(
+         int32_t serial, const aidl::ImsRegistration& /*imsRegistration*/) {
+     LOG_CALL << serial;
+-    LOG(ERROR) << " updateImsRegistrationInfo is unsupported by HIDL HALs";
++    if (auto cb = respond()) cb->updateImsRegistrationInfoResponse(okResponse(serial));
+     return ok();
+ }
+ ScopedAStatus RadioIms::startImsTraffic(
+-        int32_t serial, int32_t /*token*/, aidl::ImsTrafficType /*imsTrafficType*/,
++        int32_t serial, int32_t token, aidl::ImsTrafficType /*imsTrafficType*/,
+         ::aidl::android::hardware::radio::AccessNetwork /*accessNetworkType*/,
+         ::aidl::android::hardware::radio::ims::ImsCall::Direction /*trafficDirection*/) {
+-    LOG_CALL << serial;
+-    LOG(ERROR) << " startImsTraffic is unsupported by HIDL HALs";
++    LOG_CALL << serial << ' ' << token;
++    if (auto cb = respond()) cb->startImsTrafficResponse(okResponse(serial), std::nullopt);
+     return ok();
+ }
+ ScopedAStatus RadioIms::stopImsTraffic(int32_t serial, int32_t /*token*/) {
+     LOG_CALL << serial;
+-    LOG(ERROR) << " stopImsTraffic is unsupported by HIDL HALs";
++    if (auto cb = respond()) cb->stopImsTrafficResponse(okResponse(serial));
+     return ok();
+ }
+ ScopedAStatus RadioIms::triggerEpsFallback(int32_t serial, aidl::EpsFallbackReason /*reason*/) {
+     LOG_CALL << serial;
+-    LOG(ERROR) << " triggerEpsFallback is unsupported by HIDL HALs";
++    if (auto cb = respond()) cb->triggerEpsFallbackResponse(okResponse(serial));
+     return ok();
+ }
+ ScopedAStatus RadioIms::sendAnbrQuery(
+         int32_t serial, aidl::ImsStreamType /*mediaType*/, aidl::ImsStreamDirection /*direction*/,
+         int32_t /*bitsPerSecond*/) {
+     LOG_CALL << serial;
+-    LOG(ERROR) << " sendAnbrQuery is unsupported by HIDL HALs";
++    if (auto cb = respond()) cb->sendAnbrQueryResponse(okResponse(serial));
+     return ok();
+ }
+ ScopedAStatus RadioIms::updateImsCallStatus(
+         int32_t serial, const std::vector<aidl::ImsCall>& /*imsCalls*/) {
+     LOG_CALL << serial;
+-    LOG(ERROR) << " updateImsCallStatus is unsupported by HIDL HALs";
++    if (auto cb = respond()) cb->updateImsCallStatusResponse(okResponse(serial));
+     return ok();
+ }
+ ScopedAStatus RadioIms::updateAllowedServices(
+         int32_t serial, const std::vector<aidl::ImsService>& /*imsServices*/) {
+     LOG_CALL << serial;
+-    LOG(ERROR) << " updateAllowedServices is unsupported by HIDL HALs";
++    if (auto cb = respond()) cb->updateAllowedServicesResponse(okResponse(serial));
+     return ok();
+ }
+ 
 diff --git a/radio/aidl/compat/libradiocompat/include/libradiocompat/CallbackManager.h b/radio/aidl/compat/libradiocompat/include/libradiocompat/CallbackManager.h
-index 34ab5d713d..e9423cc43c 100644
+index 34ab5d7..e9423cc 100644
 --- a/radio/aidl/compat/libradiocompat/include/libradiocompat/CallbackManager.h
 +++ b/radio/aidl/compat/libradiocompat/include/libradiocompat/CallbackManager.h
 @@ -27,7 +27,7 @@
@@ -4939,7 +5476,7 @@ index 34ab5d713d..e9423cc43c 100644
  
      RadioResponse& response() const;
 diff --git a/radio/aidl/compat/libradiocompat/include/libradiocompat/RadioCompatBase.h b/radio/aidl/compat/libradiocompat/include/libradiocompat/RadioCompatBase.h
-index eb22fff25d..68621d70a1 100644
+index eb22fff..68621d7 100644
 --- a/radio/aidl/compat/libradiocompat/include/libradiocompat/RadioCompatBase.h
 +++ b/radio/aidl/compat/libradiocompat/include/libradiocompat/RadioCompatBase.h
 @@ -26,13 +26,13 @@ class RadioCompatBase {
@@ -4959,7 +5496,7 @@ index eb22fff25d..68621d70a1 100644
  };
  
 diff --git a/radio/aidl/compat/libradiocompat/messaging/RadioMessaging.cpp b/radio/aidl/compat/libradiocompat/messaging/RadioMessaging.cpp
-index 56d49f1bb9..e084719314 100644
+index 56d49f1..e084719 100644
 --- a/radio/aidl/compat/libradiocompat/messaging/RadioMessaging.cpp
 +++ b/radio/aidl/compat/libradiocompat/messaging/RadioMessaging.cpp
 @@ -18,6 +18,7 @@
@@ -4980,7 +5517,7 @@ index 56d49f1bb9..e084719314 100644
      return ok();
  }
 diff --git a/radio/aidl/compat/libradiocompat/modem/RadioModem.cpp b/radio/aidl/compat/libradiocompat/modem/RadioModem.cpp
-index 439e37ede1..a427d30f95 100644
+index 439e37e..a427d30 100644
 --- a/radio/aidl/compat/libradiocompat/modem/RadioModem.cpp
 +++ b/radio/aidl/compat/libradiocompat/modem/RadioModem.cpp
 @@ -134,7 +134,7 @@ ScopedAStatus RadioModem::setRadioPower(int32_t serial, bool powerOn, bool forEm
@@ -4993,14 +5530,14 @@ index 439e37ede1..a427d30f95 100644
      return ok();
  }
 diff --git a/radio/aidl/compat/libradiocompat/network/RadioNetwork.cpp b/radio/aidl/compat/libradiocompat/network/RadioNetwork.cpp
-index 392b095552..afbcfe5100 100644
+index 392b095..78b5160 100644
 --- a/radio/aidl/compat/libradiocompat/network/RadioNetwork.cpp
 +++ b/radio/aidl/compat/libradiocompat/network/RadioNetwork.cpp
 @@ -30,6 +30,11 @@ namespace android::hardware::radio::compat {
  using ::aidl::android::hardware::radio::AccessNetwork;
  using ::ndk::ScopedAStatus;
  namespace aidl = ::aidl::android::hardware::radio::network;
-+// Avium beyond1q: the HIDL 1.5 types used when forwarding
++// beyond1q: the HIDL 1.5 types used when forwarding
 +// setSignalStrengthReportingCriteria / startNetworkScan instead of replying
 +// notSupported. structs.h already pulls in <android/hardware/radio/1.6/types.h>,
 +// which is where this namespace comes from.
@@ -5025,7 +5562,7 @@ index 392b095552..afbcfe5100 100644
          mHal1_6->getDataRegistrationState_1_6(serial);
      } else {
 -        mHal1_5->getDataRegistrationState_1_5(serial);
-+        // Avium beyond1q: mHal1_5 holds Samsung's IRadio 1.4, which only has
++        // beyond1q: mHal1_5 holds Samsung's IRadio 1.4, which only has
 +        // the inherited V1_2 query (no _1_4 request exists). Samsung's rild
 +        // answers even this V1_2 request through the V1_4 callback, which is
 +        // converted in getDataRegistrationStateResponse_1_4.
@@ -5038,12 +5575,30 @@ index 392b095552..afbcfe5100 100644
          mHal1_6->getVoiceRegistrationState_1_6(serial);
      } else {
 -        mHal1_5->getVoiceRegistrationState_1_5(serial);
-+        // Avium beyond1q: same V1_2 fallback as getDataRegistrationState.
++        // beyond1q: same V1_2 fallback as getDataRegistrationState.
 +        mHal1_5->getVoiceRegistrationState(serial);
      }
      return ok();
  }
-@@ -198,7 +207,7 @@ ScopedAStatus RadioNetwork::setCellInfoListRate(int32_t serial, int32_t rate) {
+@@ -162,7 +171,16 @@ ScopedAStatus RadioNetwork::responseAcknowledgement() {
+ 
+ ScopedAStatus RadioNetwork::setAllowedNetworkTypesBitmap(int32_t serial, int32_t ntype) {
+     LOG_CALL << serial;
+-    const auto raf = toHidlBitfield<V1_4::RadioAccessFamily>(ntype);
++    auto raf = toHidlBitfield<V1_4::RadioAccessFamily>(ntype);
++    // beyond1q: Samsung's HIDL radio blob does not understand the LTE_CA bit
++    // (1<<19). When the AIDL telephony stack requests LTE (which always comes
++    // with LTE_CA set: 0x84000 = LTE|LTE_CA), the request fails inside the
++    // blob and QMI mode_pref is left at the boot default (8 = WCDMA), so the
++    // modem never attaches to LTE. Fold LTE_CA into plain LTE before handing
++    // the bitfield to the blob, matching Samsung's own AIDL HAL, whose
++    // kNetworkTypeGroups maps {0x84000 -> 0x4000}. This must run on the 1.4
++    // (mHal1_5) path too: that is the branch this device actually uses.
++    raf &= ~static_cast<decltype(raf)>(V1_4::RadioAccessFamily::LTE_CA);
+     if (mHal1_6) {
+         mHal1_6->setAllowedNetworkTypesBitmap(serial, raf);
+     } else {
+@@ -198,7 +216,7 @@ ScopedAStatus RadioNetwork::setCellInfoListRate(int32_t serial, int32_t rate) {
  
  ScopedAStatus RadioNetwork::setIndicationFilter(int32_t serial, int32_t indFilter) {
      LOG_CALL << serial;
@@ -5052,7 +5607,7 @@ index 392b095552..afbcfe5100 100644
      return ok();
  }
  
-@@ -207,9 +216,9 @@ ScopedAStatus RadioNetwork::setLinkCapacityReportingCriteria(  //
+@@ -207,9 +225,9 @@ ScopedAStatus RadioNetwork::setLinkCapacityReportingCriteria(  //
          const std::vector<int32_t>& thrDownlinkKbps, const std::vector<int32_t>& thrUplinkKbps,
          AccessNetwork accessNetwork) {
      LOG_CALL << serial;
@@ -5064,7 +5619,7 @@ index 392b095552..afbcfe5100 100644
      return ok();
  }
  
-@@ -228,7 +237,8 @@ ScopedAStatus RadioNetwork::setNetworkSelectionModeAutomatic(int32_t serial) {
+@@ -228,7 +246,8 @@ ScopedAStatus RadioNetwork::setNetworkSelectionModeAutomatic(int32_t serial) {
  ScopedAStatus RadioNetwork::setNetworkSelectionModeManual(  //
          int32_t serial, const std::string& opNumeric, AccessNetwork ran) {
      LOG_CALL << serial;
@@ -5074,13 +5629,13 @@ index 392b095552..afbcfe5100 100644
      return ok();
  }
  
-@@ -266,8 +276,30 @@ ScopedAStatus RadioNetwork::setSignalStrengthReportingCriteria(
+@@ -266,8 +285,30 @@ ScopedAStatus RadioNetwork::setSignalStrengthReportingCriteria(
          respond()->setSignalStrengthReportingCriteriaResponse(notSupported(serial));
          return ok();
      }
 -    mHal1_5->setSignalStrengthReportingCriteria_1_5(serial, toHidl(infos[0]),
 -                                                    V1_5::AccessNetwork(infos[0].ran));
-+    // Avium beyond1q: forward to the HIDL HAL when a 1.5-capable proxy exists.
++    // beyond1q: forward to the HIDL HAL when a 1.5-capable proxy exists.
 +    // IRadio@1.5 implements this call, and replying notSupported made the
 +    // framework give up on signal strength reporting entirely:
 +    //   RILJ: SET_SIGNAL_STRENGTH_REPORTING_CRITERIA error 6
@@ -5107,7 +5662,7 @@ index 392b095552..afbcfe5100 100644
      return ok();
  }
  
-@@ -279,14 +311,30 @@ ScopedAStatus RadioNetwork::setSuppServiceNotifications(int32_t serial, bool ena
+@@ -279,14 +320,30 @@ ScopedAStatus RadioNetwork::setSuppServiceNotifications(int32_t serial, bool ena
  
  ScopedAStatus RadioNetwork::setSystemSelectionChannels(  //
          int32_t serial, bool specifyCh, const std::vector<aidl::RadioAccessSpecifier>& specifiers) {
@@ -5124,7 +5679,7 @@ index 392b095552..afbcfe5100 100644
 -    LOG_CALL << serial;
 -    mHal1_5->startNetworkScan_1_5(serial, toHidl(req));
 +    LOG_CALL << serial << ' ' << req.type;
-+    // Avium beyond1q: forward to the HIDL HAL when a 1.5-capable proxy exists.
++    // beyond1q: forward to the HIDL HAL when a 1.5-capable proxy exists.
 +    // IRadio@1.5 implements startNetworkScan_1_5; replying notSupported meant a
 +    // manual "search networks" from Settings always failed with
 +    // REQUEST_NOT_SUPPORTED, which also removed the only way to prove whether
@@ -5143,7 +5698,7 @@ index 392b095552..afbcfe5100 100644
  }
  
 diff --git a/radio/aidl/compat/libradiocompat/network/RadioResponse-network.cpp b/radio/aidl/compat/libradiocompat/network/RadioResponse-network.cpp
-index 428070c8b2..44df5b82fe 100644
+index 428070c..23c1c3e 100644
 --- a/radio/aidl/compat/libradiocompat/network/RadioResponse-network.cpp
 +++ b/radio/aidl/compat/libradiocompat/network/RadioResponse-network.cpp
 @@ -106,9 +106,13 @@ Return<void> RadioResponse::getCellInfoListResponse_1_2(const V1_0::RadioRespons
@@ -5154,7 +5709,7 @@ index 428070c8b2..44df5b82fe 100644
 +                                                        const hidl_vec<V1_4::CellInfo>& cellInfo) {
      LOG_CALL << info.serial;
 -    LOG(ERROR) << "IRadio HAL 1.4 not supported";
-+    // Avium beyond1q: Samsung rild answers the getCellInfoList request with
++    // beyond1q: Samsung rild answers the getCellInfoList request with
 +    // this V1_4 callback. Forwarding it (instead of the former empty stub) is
 +    // what lets RILJ finish the request; leaving it unanswered made RILJ pile
 +    // up thousands of pending cell-info queries and starve network polling.
@@ -5170,7 +5725,7 @@ index 428070c8b2..44df5b82fe 100644
 +        const V1_0::RadioResponseInfo& info, const V1_2::DataRegStateResult& dataRegResponse) {
      LOG_CALL << info.serial;
 -    LOG(ERROR) << "IRadio HAL 1.2 not supported";
-+    // Avium beyond1q: Samsung rild answers the V1_2 fallback query issued in
++    // beyond1q: Samsung rild answers the V1_2 fallback query issued in
 +    // RadioNetwork::getDataRegistrationState().
 +    networkCb()->getDataRegistrationStateResponse(toAidl(info), toAidl(dataRegResponse));
      return {};
@@ -5181,7 +5736,7 @@ index 428070c8b2..44df5b82fe 100644
 +        const V1_0::RadioResponseInfo& info, const V1_4::DataRegStateResult& dataRegResponse) {
      LOG_CALL << info.serial;
 -    LOG(ERROR) << "IRadio HAL 1.4 not supported";
-+    // Avium beyond1q: Samsung's rild answers the data registration query via
++    // beyond1q: Samsung's rild answers the data registration query via
 +    // this callback regardless of whether the V1_2 or V1_4 method was used.
 +    networkCb()->getDataRegistrationStateResponse(toAidl(info), toAidl(dataRegResponse));
      return {};
@@ -5195,21 +5750,21 @@ index 428070c8b2..44df5b82fe 100644
 +        const V1_0::RadioResponseInfo& info, const V1_2::VoiceRegStateResult& voiceRegResponse) {
      LOG_CALL << info.serial;
 -    LOG(ERROR) << "IRadio HAL 1.2 not supported";
-+    // Avium beyond1q: Samsung rild answers the V1_2 fallback query issued in
++    // beyond1q: Samsung rild answers the V1_2 fallback query issued in
 +    // RadioNetwork::getVoiceRegistrationState().
 +    networkCb()->getVoiceRegistrationStateResponse(toAidl(info), toAidl(voiceRegResponse));
      return {};
  }
  
 diff --git a/radio/aidl/compat/libradiocompat/network/structs.cpp b/radio/aidl/compat/libradiocompat/network/structs.cpp
-index 30d4f6dd72..f3493fa24a 100644
+index 30d4f6d..b6c49ef 100644
 --- a/radio/aidl/compat/libradiocompat/network/structs.cpp
 +++ b/radio/aidl/compat/libradiocompat/network/structs.cpp
 @@ -480,6 +480,61 @@ aidl::CellInfo toAidl(const V1_6::CellInfo& info) {
      };
  }
  
-+// Avium beyond1q: Samsung rild only implements IRadio up to 1.4 and answers
++// beyond1q: Samsung rild only implements IRadio up to 1.4 and answers
 +// getCellInfoList through getCellInfoListResponse_1_4. V1_4::CellInfo carries
 +// a safe_union whose GSM/CDMA/WCDMA/TDSCDMA arms are still the V1_2 types,
 +// while the LTE arm wraps a V1_2 CellInfoLte plus the extra CellConfigLte.
@@ -5271,7 +5826,7 @@ index 30d4f6dd72..f3493fa24a 100644
      return {};
  }
  
-+// Avium beyond1q: Samsung's rild implements IRadio only up to 1.4, so the
++// beyond1q: Samsung's rild implements IRadio only up to 1.4, so the
 +// registration-state queries fall back to the V1_2 methods and the responses
 +// arrive as V1_2 structs. Fields newer than 1.2 do not exist there; the LTE
 +// path below synthesizes the VoLTE capability bits that the V1_5+ structs
@@ -5380,14 +5935,14 @@ index 30d4f6dd72..f3493fa24a 100644
      return {
              .regState = aidl::RegState(res.regState),
 diff --git a/radio/aidl/compat/libradiocompat/network/structs.h b/radio/aidl/compat/libradiocompat/network/structs.h
-index 6a9a2199c4..7f952f314d 100644
+index 6a9a219..046be80 100644
 --- a/radio/aidl/compat/libradiocompat/network/structs.h
 +++ b/radio/aidl/compat/libradiocompat/network/structs.h
 @@ -66,6 +66,12 @@ toAidl(const V1_5::ClosedSubscriberGroupInfo& info);
  
  ::aidl::android::hardware::radio::network::CellInfo toAidl(const V1_5::CellInfo& info);
  ::aidl::android::hardware::radio::network::CellInfo toAidl(const V1_6::CellInfo& info);
-+// Avium beyond1q: Samsung rild only implements IRadio up to 1.4 and answers
++// beyond1q: Samsung rild only implements IRadio up to 1.4 and answers
 +// getCellInfoList through the V1_4 callback. Without this overload that
 +// response stayed an empty stub, so RILJ never completed the request and its
 +// queue grew without bound (observed: 2000+ pending GET_CELL_INFO_LIST,
@@ -5400,7 +5955,7 @@ index 6a9a2199c4..7f952f314d 100644
  ::aidl::android::hardware::radio::network::RegStateResult toAidl(const V1_5::RegStateResult& res);
  ::aidl::android::hardware::radio::network::RegStateResult toAidl(const V1_6::RegStateResult& res);
  
-+// Avium beyond1q: Samsung's rild implements IRadio only up to 1.4, so
++// beyond1q: Samsung's rild implements IRadio only up to 1.4, so
 +// getDataRegistrationState()/getVoiceRegistrationState() fall back to the
 +// V1_2 methods and the responses arrive as V1_2 structs. (For data queries
 +// Samsung's rild answers through the V1_4 callback, so V1_4 is covered too.)
@@ -5415,7 +5970,7 @@ index 6a9a2199c4..7f952f314d 100644
  
  }  // namespace android::hardware::radio::compat
 diff --git a/radio/aidl/compat/libradiocompat/sim/RadioSim.cpp b/radio/aidl/compat/libradiocompat/sim/RadioSim.cpp
-index 8b460491bd..3989fb65c9 100644
+index 8b46049..3989fb6 100644
 --- a/radio/aidl/compat/libradiocompat/sim/RadioSim.cpp
 +++ b/radio/aidl/compat/libradiocompat/sim/RadioSim.cpp
 @@ -34,9 +34,8 @@ std::shared_ptr<aidl::IRadioSimResponse> RadioSim::respond() {
@@ -5456,23 +6011,24 @@ index 8b460491bd..3989fb65c9 100644
  }
  
 diff --git a/radio/aidl/compat/service/Android.bp b/radio/aidl/compat/service/Android.bp
-index 3d46d4f89a..378ebe0be3 100644
+index 3d46d4f..e7106ea 100644
 --- a/radio/aidl/compat/service/Android.bp
 +++ b/radio/aidl/compat/service/Android.bp
-@@ -57,3 +57,49 @@ cc_binary {
+@@ -57,3 +57,50 @@ cc_binary {
          "service.cpp",
      ],
  }
 +
-+// Avium beyond1q: system-domain radio compat service. Republishes Samsung
++// beyond1q: system-domain radio compat service. Republishes Samsung
 +// rild's HIDL IRadio as the AIDL IRadio{Data,Messaging,Modem,Network,Sim,Voice}
 +// the A16 telephony stack requires; registers on /dev/binder (no vendor-AIDL
 +// bridge on this bp4a base).
 +cc_binary {
-+    name: "android.hardware.radio-service.compat.avium",
++    name: "android.hardware.radio-service.compat.system",
++    stem: "android.hardware.radio-service.compat",
 +    defaults: ["android.hardware.radio-library.aidl_deps"],
 +    relative_install_path: "hw",
-+    init_rc: ["radio-compat-avium.rc"],
++    init_rc: ["android.hardware.radio-service.compat.rc"],
 +    // No vintf_fragments/vintf_fragment_modules here: the device manifest
 +    // (manifest_stock_backfill.xml) already declares every AIDL radio
 +    // interface the bridge republishes, and shipping a second fragment that
@@ -5486,7 +6042,7 @@ index 3d46d4f89a..378ebe0be3 100644
 +        "-DANDROID_UTILS_REF_BASE_DISABLE_IMPLICIT_CONSTRUCTION",
 +    ],
 +    shared_libs: [
-+        "android.hardware.radio-library.compat.avium",
++        "android.hardware.radio-library.compat.system",
 +        "android.hardware.radio.config@1.0",
 +        "android.hardware.radio.config@1.1",
 +        "android.hardware.radio.config@1.2",
@@ -5509,27 +6065,35 @@ index 3d46d4f89a..378ebe0be3 100644
 +        "hidl-utils.cpp",
 +    ],
 +}
-diff --git a/radio/aidl/compat/service/radio-compat-avium.rc b/radio/aidl/compat/service/radio-compat-avium.rc
+diff --git a/radio/aidl/compat/service/android.hardware.radio-service.compat.rc b/radio/aidl/compat/service/android.hardware.radio-service.compat.rc
 new file mode 100644
-index 0000000000..7b0f02e66a
+index 0000000..4b911a2
 --- /dev/null
-+++ b/radio/aidl/compat/service/radio-compat-avium.rc
++++ b/radio/aidl/compat/service/android.hardware.radio-service.compat.rc
 @@ -0,0 +1,10 @@
-+# Avium beyond1q: system-domain instance of the radio compat bridge.
++# beyond1q: system-domain instance of the radio compat bridge.
 +#
 +# The upstream android.hardware.radio-service.compat runs as a vendor service.
 +# This one is built as a system module (it registers on /dev/binder, not on the
 +# vendor-AIDL bridge that does not exist on this bp4a base), so it needs its own
 +# service definition rather than radio-compat.rc.
-+service vendor.radio-compat-avium /system/bin/hw/android.hardware.radio-service.compat.avium
++service vendor.radio-compat /system/bin/hw/android.hardware.radio-service.compat
 +    class hal
 +    user nobody
 +    group system
 diff --git a/radio/aidl/compat/service/service.cpp b/radio/aidl/compat/service/service.cpp
-index 8af05deb08..590bf86bfb 100644
+index 8af05de..2ae6b34 100644
 --- a/radio/aidl/compat/service/service.cpp
 +++ b/radio/aidl/compat/service/service.cpp
-@@ -35,7 +35,7 @@ using namespace std::string_literals;
+@@ -22,6 +22,7 @@
+ #include <libradiocompat/CallbackManager.h>
+ #include <libradiocompat/RadioConfig.h>
+ #include <libradiocompat/RadioData.h>
++#include <libradiocompat/RadioIms.h>
+ #include <libradiocompat/RadioMessaging.h>
+ #include <libradiocompat/RadioModem.h>
+ #include <libradiocompat/RadioNetwork.h>
+@@ -35,7 +36,7 @@ using namespace std::string_literals;
  static std::vector<std::shared_ptr<ndk::ICInterface>> gPublishedHals;
  
  template <typename T>
@@ -5538,13 +6102,13 @@ index 8af05deb08..590bf86bfb 100644
                              std::shared_ptr<compat::CallbackManager> cm, const std::string& slot) {
      const auto instance = T::descriptor + "/"s + slot;
      if (!AServiceManager_isDeclared(instance.c_str())) {
-@@ -51,8 +51,17 @@ static void publishRadioHal(std::shared_ptr<compat::DriverContext> ctx, sp<V1_5:
+@@ -51,8 +52,17 @@ static void publishRadioHal(std::shared_ptr<compat::DriverContext> ctx, sp<V1_5:
  }
  
  static void publishRadio(std::string slot) {
 -    auto radioHidl = V1_5::IRadio::getService(slot);
 -    CHECK(radioHidl) << "HIDL IRadio not present in VINTF";
-+    // Avium beyond1q: Samsung's rild registers IRadio only up to 1.4, while
++    // beyond1q: Samsung's rild registers IRadio only up to 1.4, while
 +    // libradiocompat internally requires a V1_5 handle. castFrom() does a
 +    // backwards-compatible interface walk, so take the highest the HAL
 +    // declares (1.0..1.4) and cast it up to the 1.5 type.
@@ -5558,11 +6122,23 @@ index 8af05deb08..590bf86bfb 100644
  
      hidl_utils::linkDeathToDeath(radioHidl);
  
-@@ -68,16 +77,33 @@ static void publishRadio(std::string slot) {
+@@ -60,6 +70,11 @@ static void publishRadio(std::string slot) {
+     auto callbackMgr = std::make_shared<compat::CallbackManager>(context, radioHidl);
+ 
+     publishRadioHal<compat::RadioData>(context, radioHidl, callbackMgr, slot);
++    // beyond1q: publish the IMS slice too. Telephony only calls
++    // startImsTraffic when the IMS radio HAL advertises 2.0; with the stub
++    // absent the vendor ImsStack aborts every outgoing call with
++    // CODE_LOCAL_CALL_RESOURCE_RESERVATION_FAILED (145).
++    publishRadioHal<compat::RadioIms>(context, radioHidl, callbackMgr, slot);
+     publishRadioHal<compat::RadioMessaging>(context, radioHidl, callbackMgr, slot);
+     publishRadioHal<compat::RadioModem>(context, radioHidl, callbackMgr, slot);
+     publishRadioHal<compat::RadioNetwork>(context, radioHidl, callbackMgr, slot);
+@@ -68,16 +83,33 @@ static void publishRadio(std::string slot) {
  }
  
  static void publishRadioConfig() {
-+    // Avium beyond1q: guard the same way publishRadioHal does. Without the
++    // beyond1q: guard the same way publishRadioHal does. Without the
 +    // isDeclared() check, AServiceManager_addService() returns
 +    // EX_ILLEGAL_ARGUMENT (-3) whenever the AIDL HAL is missing from the
 +    // device manifest, and CHECK_EQ aborts -> "exited 4 times before boot
@@ -5595,13 +6171,13 @@ index 8af05deb08..590bf86bfb 100644
  }
  
  static void main() {
-@@ -88,8 +114,13 @@ static void main() {
+@@ -88,8 +120,13 @@ static void main() {
  
      publishRadioConfig();
  
 -    const auto slots = hidl_utils::listManifestByInterface(V1_0::IRadio::descriptor);
 -    LOG(INFO) << "Found " << slots.size() << " slot(s)";
-+    // Avium beyond1q: do NOT call hidl_utils::listManifestByInterface() here.
++    // beyond1q: do NOT call hidl_utils::listManifestByInterface() here.
 +    // That call blocks forever in binder_ioctl waiting for the hwservicemanager
 +    // reply (the 1.2 manager's list path does not answer this caller). The
 +    // device is dual-SIM and rild registers IRadio/slot1 + slot2 (verified via
@@ -5612,12 +6188,19 @@ index 8af05deb08..590bf86bfb 100644
          publishRadio(slot);
      }
 diff --git a/security/keymint/aidl/default/Android.bp b/security/keymint/aidl/default/Android.bp
-index 10f6f5e58d..bc49e08f05 100644
+index 10f6f5e..df161cf 100644
 --- a/security/keymint/aidl/default/Android.bp
 +++ b/security/keymint/aidl/default/Android.bp
-@@ -35,7 +35,13 @@ vintf_fragment {
+@@ -34,8 +34,20 @@ vintf_fragment {
+ // isolated execution environment."
  cc_binary {
      name: "android.hardware.security.keymint-service",
++    // beyond1q: the vendor-domain binary is never started (see comment below),
++    // and its default stem would collide with the system-domain prebuilt
++    // samsung_keymint_vendor, which installs the standard name into
++    // /vendor/bin/hw. Keep the module (and its VINTF fragments) but give the
++    // unused binary a distinct stem.
++    stem: "android.hardware.security.keymint-service.vendor",
      relative_install_path: "hw",
 -    init_rc: ["android.hardware.security.keymint-service.rc"],
 +    // avium: keep the binary and its VINTF fragments (the manifest declaration
@@ -5630,7 +6213,7 @@ index 10f6f5e58d..bc49e08f05 100644
      vendor: true,
      cflags: [
          "-Wall",
-@@ -70,6 +76,45 @@ cc_binary {
+@@ -70,6 +82,51 @@ cc_binary {
          "android.hardware.security.secureclock-service.xml",
      ],
  }
@@ -5641,10 +6224,16 @@ index 10f6f5e58d..bc49e08f05 100644
 +// the SYSTEM servicemanager, and the vendor copy registers on vndSM where
 +// this bp4a has no bridge. Without this the boot thread dies right after
 +// lights. The three interfaces are registered by this one process.
++//
++// Avium v132ca: this module is now the SOURCE for the /vendor prebuilt
++// (device/samsung/sm8150-common/keymint/Android.bp). It is not installed by
++// any PRODUCT_PACKAGES entry, and it carries no init_rc: the only init script
++// is the vendor one. Keeping init_rc here would install a second
++// avium.keymint-default definition on the system partition (init parses every
++// file in /system/etc/init, even renamed ones).
 +cc_binary {
 +    name: "android.hardware.security.keymint-service.avium",
 +    relative_install_path: "hw",
-+    init_rc: ["android.hardware.security.keymint-service.avium.rc"],
 +    cflags: [
 +        "-Wall",
 +        "-Wextra",
@@ -5678,7 +6267,7 @@ index 10f6f5e58d..bc49e08f05 100644
  // trusted application (TA) code runs in-process alongside the HAL service
 diff --git a/security/keymint/aidl/default/android.hardware.security.keymint-service.avium.rc b/security/keymint/aidl/default/android.hardware.security.keymint-service.avium.rc
 new file mode 100644
-index 0000000000..6cfbf2409c
+index 0000000..6cfbf24
 --- /dev/null
 +++ b/security/keymint/aidl/default/android.hardware.security.keymint-service.avium.rc
 @@ -0,0 +1,4 @@
@@ -5687,7 +6276,7 @@ index 0000000000..6cfbf2409c
 +    user system
 +    group system
 diff --git a/sensors/2.0/multihal/android.hardware.sensors@2.0-service-multihal.rc b/sensors/2.0/multihal/android.hardware.sensors@2.0-service-multihal.rc
-index c87460437e..52d5f312bc 100644
+index c874604..52d5f31 100644
 --- a/sensors/2.0/multihal/android.hardware.sensors@2.0-service-multihal.rc
 +++ b/sensors/2.0/multihal/android.hardware.sensors@2.0-service-multihal.rc
 @@ -2,6 +2,5 @@ service vendor.sensors-hal-2-0-multihal /vendor/bin/hw/android.hardware.sensors@
@@ -5698,7 +6287,7 @@ index c87460437e..52d5f312bc 100644
      capabilities BLOCK_SUSPEND
      rlimit rtprio 10 10
 diff --git a/sensors/common/default/2.X/multihal/HalProxy.cpp b/sensors/common/default/2.X/multihal/HalProxy.cpp
-index c0581220bc..42c5e42a38 100644
+index c058122..42c5e42 100644
 --- a/sensors/common/default/2.X/multihal/HalProxy.cpp
 +++ b/sensors/common/default/2.X/multihal/HalProxy.cpp
 @@ -487,6 +487,15 @@ void HalProxy::initializeSubHalListFromConfigFile(const char* configFileName) {
@@ -5733,7 +6322,7 @@ index c0581220bc..42c5e42a38 100644
                      setDirectChannelFlags(&sensor, mSubHalList[subHalIndex]);
                      mSensors[sensor.sensorHandle] = sensor;
 diff --git a/vibrator/aidl/default/Android.bp b/vibrator/aidl/default/Android.bp
-index b398305da0..c7307e3113 100644
+index b398305..0dfbe3e 100644
 --- a/vibrator/aidl/default/Android.bp
 +++ b/vibrator/aidl/default/Android.bp
 @@ -45,7 +45,22 @@ cc_binary {
@@ -5760,7 +6349,7 @@ index b398305da0..c7307e3113 100644
      vendor: true,
      shared_libs: [
          "libbase",
-@@ -74,3 +89,32 @@ cc_fuzz {
+@@ -74,3 +89,33 @@ cc_fuzz {
          ],
      },
  }
@@ -5773,10 +6362,11 @@ index b398305da0..c7307e3113 100644
 +// /dev/binder. It needs no vendor blob: the implementation writes
 +// /sys/class/timed_output/vibrator/enable directly.
 +cc_binary {
-+    name: "android.hardware.vibrator-service.avium",
++    name: "android.hardware.vibrator-service.system",
++    stem: "android.hardware.vibrator-service",
 +    relative_install_path: "hw",
-+    init_rc: ["vibrator-avium.rc"],
-+    vintf_fragment_modules: ["android.hardware.vibrator-avium.xml"],
++    init_rc: ["android.hardware.vibrator-service.rc"],
++    vintf_fragment_modules: ["android.hardware.vibrator-service.xml"],
 +    shared_libs: [
 +        "libbase",
 +        "libbinder_ndk",
@@ -5790,11 +6380,11 @@ index b398305da0..c7307e3113 100644
 +}
 +
 +vintf_fragment {
-+    name: "android.hardware.vibrator-avium.xml",
-+    src: "android.hardware.vibrator-avium.xml",
++    name: "android.hardware.vibrator-service.xml",
++    src: "android.hardware.vibrator-service.xml",
 +}
 diff --git a/vibrator/aidl/default/Vibrator.cpp b/vibrator/aidl/default/Vibrator.cpp
-index a602c13125..12c6ea0091 100644
+index a602c13..610f96b 100644
 --- a/vibrator/aidl/default/Vibrator.cpp
 +++ b/vibrator/aidl/default/Vibrator.cpp
 @@ -16,6 +16,7 @@
@@ -5805,7 +6395,7 @@ index a602c13125..12c6ea0091 100644
  #include <android-base/logging.h>
  #include <thread>
  
-@@ -45,8 +46,81 @@ static constexpr float PWLE_BW_MAP_SIZE =
+@@ -45,8 +46,93 @@ static constexpr float PWLE_BW_MAP_SIZE =
  // Service specific error code used for vendor vibration effects.
  static constexpr int32_t ERROR_CODE_INVALID_DURATION = 1;
  
@@ -5828,6 +6418,18 @@ index a602c13125..12c6ea0091 100644
 +
 +// The Samsung driver's intensity register is 0..10000.
 +static constexpr int32_t kIntensityMax = 10000;
++
++// [avium] Tuning for the sysfs timed-output backend. The LRA is driven by a
++// single intensity register and the kernel's timed_output timer, so the pulse
++// length is what separates a "click" from a "buzz". 100 ms at full duty (the
++// AOSP default) feels hard on this motor; use short pulses and trim the touch
++// amplitude slightly.
++static constexpr int32_t kPrimitiveClickMs = 12;
++static constexpr int32_t kPrimitiveTickMs = 8;
++static constexpr int32_t kPrimitiveThudMs = 20;
++static constexpr int32_t kPrimitiveSpinMs = 30;
++static constexpr int32_t kPrimitiveSweepMs = 15;
++static constexpr float kTouchAmplitudeGain = 0.7f;
 +
 +static void writeTimedOutput(int32_t timeoutMs) {
 +    if (timeoutMs <= 0) {
@@ -5887,7 +6489,7 @@ index a602c13125..12c6ea0091 100644
      {
          std::lock_guard lock(mMutex);
          if (mIsVibrating) {
-@@ -58,8 +132,13 @@ void Vibrator::dispatchVibrate(int32_t timeoutMs,
+@@ -58,8 +144,13 @@ void Vibrator::dispatchVibrate(int32_t timeoutMs,
      }
      // Note that thread lambdas aren't using implicit capture [=], to avoid capturing "this",
      // which may be asynchronously destructed.
@@ -5902,7 +6504,7 @@ index a602c13125..12c6ea0091 100644
          usleep(timeoutMs * 1000);
  
          if (sharedThis) {
-@@ -94,6 +173,70 @@ void Vibrator::dispatchVibrate(int32_t timeoutMs,
+@@ -94,6 +185,70 @@ void Vibrator::dispatchVibrate(int32_t timeoutMs,
      }).detach();
  }
  
@@ -5933,7 +6535,7 @@ index a602c13125..12c6ea0091 100644
 +            if (durationMs <= 0) {
 +                continue;
 +            }
-+            Vibrator::writeIntensity(e.scale);
++            Vibrator::writeIntensity(e.scale * kTouchAmplitudeGain);
 +            writeTimedOutput(durationMs);
 +            usleep(durationMs * 1000);
 +        }
@@ -5973,7 +6575,7 @@ index a602c13125..12c6ea0091 100644
  void Vibrator::setGlobalVibrationCallback(const std::shared_ptr<IVibratorCallback>& callback) {
      std::shared_ptr<IVibratorCallback> immediateCallback = nullptr;
      {
-@@ -141,6 +284,8 @@ ndk::ScopedAStatus Vibrator::getCapabilities(int32_t* _aidl_return) {
+@@ -141,6 +296,8 @@ ndk::ScopedAStatus Vibrator::getCapabilities(int32_t* _aidl_return) {
  
  ndk::ScopedAStatus Vibrator::off() {
      LOG(VERBOSE) << "Vibrator off";
@@ -5982,18 +6584,25 @@ index a602c13125..12c6ea0091 100644
      std::shared_ptr<IVibratorCallback> callback, globalCallback;
      {
          std::lock_guard lock(mMutex);
-@@ -191,7 +336,9 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength strength,
+@@ -190,9 +347,14 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength strength,
+         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
      }
  
-     constexpr size_t kEffectMillis = 100;
+-    constexpr size_t kEffectMillis = 100;
 -    dispatchVibrate(kEffectMillis, callback);
-+    // Avium beyond1q: honour the requested strength instead of always driving
-+    // the motor at whatever intensity happened to be left in the register.
-+    dispatchVibrate(kEffectMillis, strengthToAmplitude(strength), callback);
-     *_aidl_return = kEffectMillis;
+-    *_aidl_return = kEffectMillis;
++    // Avium beyond1q: perform() is the legacy prebaked path and used to run
++    // every effect for a flat 100 ms, which is what made CLICK/TICK feel like a
++    // hard buzz on this LRA. Keep the pulses short, matching the primitive
++    // durations, and honour the requested strength.
++    const int32_t durationMs = (effect == Effect::TICK)
++            ? kPrimitiveTickMs : kPrimitiveClickMs;
++    dispatchVibrate(durationMs, strengthToAmplitude(strength), callback);
++    *_aidl_return = durationMs;
      return ndk::ScopedAStatus::ok();
  }
-@@ -239,6 +386,14 @@ ndk::ScopedAStatus Vibrator::setAmplitude(float amplitude) {
+ 
+@@ -239,6 +401,14 @@ ndk::ScopedAStatus Vibrator::setAmplitude(float amplitude) {
      if (amplitude <= 0.0f || amplitude > 1.0f) {
          return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_ARGUMENT));
      }
@@ -6008,7 +6617,43 @@ index a602c13125..12c6ea0091 100644
      return ndk::ScopedAStatus::ok();
  }
  
-@@ -310,8 +465,9 @@ ndk::ScopedAStatus Vibrator::compose(const std::vector<CompositeEffect>& composi
+@@ -275,10 +445,31 @@ ndk::ScopedAStatus Vibrator::getPrimitiveDuration(CompositePrimitive primitive,
+     if (std::find(supported.begin(), supported.end(), primitive) == supported.end()) {
+         return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+     }
+-    if (primitive != CompositePrimitive::NOOP) {
+-        *durationMs = 100;
+-    } else {
+-        *durationMs = 0;
++    switch (primitive) {
++        case CompositePrimitive::NOOP:
++            *durationMs = 0;
++            break;
++        case CompositePrimitive::CLICK:
++            *durationMs = kPrimitiveClickMs;
++            break;
++        case CompositePrimitive::THUD:
++            *durationMs = kPrimitiveThudMs;
++            break;
++        case CompositePrimitive::SPIN:
++            *durationMs = kPrimitiveSpinMs;
++            break;
++        case CompositePrimitive::QUICK_RISE:
++        case CompositePrimitive::SLOW_RISE:
++        case CompositePrimitive::QUICK_FALL:
++            *durationMs = kPrimitiveSweepMs;
++            break;
++        case CompositePrimitive::LIGHT_TICK:
++        case CompositePrimitive::LOW_TICK:
++            *durationMs = kPrimitiveTickMs;
++            break;
++        default:
++            *durationMs = kPrimitiveClickMs;
++            break;
+     }
+     return ndk::ScopedAStatus::ok();
+ }
+@@ -310,8 +501,9 @@ ndk::ScopedAStatus Vibrator::compose(const std::vector<CompositeEffect>& composi
          getPrimitiveDuration(e.primitive, &durationMs);
          totalDuration += e.delayMs + durationMs;
      }
@@ -6019,11 +6664,23 @@ index a602c13125..12c6ea0091 100644
      return ndk::ScopedAStatus::ok();
  }
  
-diff --git a/vibrator/aidl/default/android.hardware.vibrator-avium.xml b/vibrator/aidl/default/android.hardware.vibrator-avium.xml
+diff --git a/vibrator/aidl/default/android.hardware.vibrator-service.rc b/vibrator/aidl/default/android.hardware.vibrator-service.rc
 new file mode 100644
-index 0000000000..021ab80a75
+index 0000000..4189816
 --- /dev/null
-+++ b/vibrator/aidl/default/android.hardware.vibrator-avium.xml
++++ b/vibrator/aidl/default/android.hardware.vibrator-service.rc
+@@ -0,0 +1,6 @@
++# beyond1q: system-domain vibrator HAL (registers IVibrator /
++# IVibratorManager on /dev/binder).
++service vendor.vibrator /system/bin/hw/android.hardware.vibrator-service
++    class hal
++    user system
++    group system
+diff --git a/vibrator/aidl/default/android.hardware.vibrator-service.xml b/vibrator/aidl/default/android.hardware.vibrator-service.xml
+new file mode 100644
+index 0000000..021ab80
+--- /dev/null
++++ b/vibrator/aidl/default/android.hardware.vibrator-service.xml
 @@ -0,0 +1,10 @@
 +<manifest version="1.0" type="framework">
 +    <hal format="aidl">
@@ -6036,7 +6693,7 @@ index 0000000000..021ab80a75
 +    </hal>
 +</manifest>
 diff --git a/vibrator/aidl/default/include/vibrator-impl/Vibrator.h b/vibrator/aidl/default/include/vibrator-impl/Vibrator.h
-index 354ba46575..79411899a0 100644
+index 354ba46..7941189 100644
 --- a/vibrator/aidl/default/include/vibrator-impl/Vibrator.h
 +++ b/vibrator/aidl/default/include/vibrator-impl/Vibrator.h
 @@ -73,10 +73,29 @@ class Vibrator : public BnVibrator {
@@ -6069,20 +6726,8 @@ index 354ba46575..79411899a0 100644
  };
  
  }  // namespace vibrator
-diff --git a/vibrator/aidl/default/vibrator-avium.rc b/vibrator/aidl/default/vibrator-avium.rc
-new file mode 100644
-index 0000000000..1ee71965ca
---- /dev/null
-+++ b/vibrator/aidl/default/vibrator-avium.rc
-@@ -0,0 +1,6 @@
-+# Avium beyond1q: system-domain vibrator HAL (registers IVibrator /
-+# IVibratorManager on /dev/binder).
-+service vendor.vibrator-avium /system/bin/hw/android.hardware.vibrator-service.avium
-+    class hal
-+    user system
-+    group system
 diff --git a/vibrator/aidl/default/vibrator-default.rc b/vibrator/aidl/default/vibrator-default.rc
-index 9e6def3a29..8c1087eb1b 100644
+index 9e6def3..8c1087e 100644
 --- a/vibrator/aidl/default/vibrator-default.rc
 +++ b/vibrator/aidl/default/vibrator-default.rc
 @@ -1,4 +1,9 @@
@@ -6098,7 +6743,7 @@ index 9e6def3a29..8c1087eb1b 100644
 +    user system
 +    group system
 diff --git a/wifi/aidl/default/Android.bp b/wifi/aidl/default/Android.bp
-index eb371c7d92..ce81589264 100644
+index eb371c7..ce81589 100644
 --- a/wifi/aidl/default/Android.bp
 +++ b/wifi/aidl/default/Android.bp
 @@ -141,7 +141,11 @@ cc_binary {
@@ -6115,7 +6760,7 @@ index eb371c7d92..ce81589264 100644
  }
  
 diff --git a/wifi/aidl/default/wifi_legacy_hal.cpp b/wifi/aidl/default/wifi_legacy_hal.cpp
-index c8d6f9b2b6..35e46c99ea 100644
+index c8d6f9b..35e46c9 100644
 --- a/wifi/aidl/default/wifi_legacy_hal.cpp
 +++ b/wifi/aidl/default/wifi_legacy_hal.cpp
 @@ -1800,6 +1800,14 @@ wifi_error WifiLegacyHal::retrieveIfaceHandles() {
@@ -6143,7 +6788,7 @@ index c8d6f9b2b6..35e46c99ea 100644
      }
      return WIFI_SUCCESS;
 diff --git a/wifi/supplicant/aidl/Android.bp b/wifi/supplicant/aidl/Android.bp
-index ed85f797af..12ea74d2f3 100644
+index ed85f79..12ea74d 100644
 --- a/wifi/supplicant/aidl/Android.bp
 +++ b/wifi/supplicant/aidl/Android.bp
 @@ -78,7 +78,6 @@ aidl_interface {

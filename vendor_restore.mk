@@ -124,7 +124,7 @@ PRODUCT_COPY_FILES += \
 #   Check failed: passthrough != nullptr
 #   Cannot find passthrough implementation of health 2.1-samsung HAL
 # and BatteryService.onStart blocks on the system_server main thread.
-# Symlinks are created by romfix.rc (init cannot copy symlinks from
+# Symlinks are created by init.beyond1q.rc (init cannot copy symlinks from
 # PRODUCT_COPY_FILES), see the "health impl" block there.
 
 # v127: the old libbase ABI (WriteStringToFd(const string&, borrowed_fd),
@@ -138,3 +138,12 @@ PRODUCT_COPY_FILES += \
 # is still declared in Android.bp but is not installed either, see above.
 PRODUCT_PACKAGES += \
     libcgroup_shim
+
+# ---- bring-up probes rc ----
+# kmsg service-state probes + adbd kick (logd's /data persistence is broken on
+# this device, so kmsg survives in last_kmsg). This used to be a post-build
+# debugfs injection in inject_vendor_hidl_libs.sh; ship it from the tree so a
+# plain `m vendorimage` produces it. init labels /vendor/etc/init/*.rc as
+# vendor_configs_file via the platform rule.
+PRODUCT_COPY_FILES += \
+    device/samsung/sm8150-common/vendor_libs/rc/brgup.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/brgup.rc

@@ -1,5 +1,5 @@
 diff --git a/logcat/logcatd.rc b/logcat/logcatd.rc
-index 7205ba43..5fafe53d 100644
+index 7205ba4..5fafe53 100644
 --- a/logcat/logcatd.rc
 +++ b/logcat/logcatd.rc
 @@ -32,7 +32,10 @@ on load_persist_props_action
@@ -15,7 +15,7 @@ index 7205ba43..5fafe53d 100644
  # stop logcatd service and clear data
  on property:logd.logpersistd.enable=true && property:logd.logpersistd=clear
 diff --git a/logd/logd.rc b/logd/logd.rc
-index a8fac0c2..25f2c960 100644
+index a8fac0c..25f2c96 100644
 --- a/logd/logd.rc
 +++ b/logd/logd.rc
 @@ -3,7 +3,15 @@ service logd /system/bin/logd

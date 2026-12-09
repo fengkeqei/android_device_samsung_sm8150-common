@@ -1,0 +1,38 @@
+diff --git a/libwifi_hal/Android.bp b/libwifi_hal/Android.bp
+index a82387a..1bc8e9b 100644
+--- a/libwifi_hal/Android.bp
++++ b/libwifi_hal/Android.bp
+@@ -249,3 +249,33 @@ cc_library_shared {
+         integer_overflow: true,
+     },
+ }
++
++// beyond1q: the AOSP libwifi-hal build exports the driver-tool API but not the
++// legacy `wifi_initialize` symbol that Samsung's prebuilt
++// android.hardware.wifi@1.0-service was linked against. Without the stock blob
++// the HAL aborts in WifiLegacyHal::start() and Wi-Fi can never be enabled.
++cc_prebuilt_library_shared {
++    name: "libwifi-hal",
++    prefer: true,
++    proprietary: true,
++    // Keep the header export graph of the source module: consumers
++    // (hardware/interfaces/wifi/aidl/default) get <hardware_legacy/wifi_hal.h>
++    // through this library.
++    header_libs: ["wifi_legacy_headers"],
++    export_header_lib_headers: ["wifi_legacy_headers"],
++    local_include_dirs: ["include"],
++    export_include_dirs: ["include"],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm: {
++            srcs: ["prebuilt32/libwifi-hal.so"],
++        },
++        android_arm64: {
++            srcs: ["prebuilt64/libwifi-hal.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}

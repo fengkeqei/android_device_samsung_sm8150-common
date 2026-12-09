@@ -1,0 +1,34 @@
+diff --git a/Android.bp b/Android.bp
+index 8a4bddf..95cc226 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -104,3 +104,29 @@ cc_library {
+         },
+     },
+ }
++
++// beyond1q: stock vendor blob (ABI required by the prebuilt Samsung camera HAL).
++cc_prebuilt_library_shared {
++    name: "libpcre2",
++    prefer: true,
++    vendor_available: true,
++    double_loadable: true,
++    // beyond1q: this prebuilt shadows the source libpcre2 for every partition,
++    // so it must export the same include dir. Without it system libselinux
++    // fails to compile (label_file.c: 'pcre2.h' file not found) because the
++    // prebuilt module carries no headers.
++    export_include_dirs: ["include"],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_libpcre2/arm64/libpcre2.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_libpcre2/arm/libpcre2.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}

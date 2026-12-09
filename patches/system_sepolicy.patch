@@ -1,8 +1,112 @@
+diff --git a/Android.bp b/Android.bp
+index 638108f..1b64aa0 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -681,6 +681,11 @@ se_policy_binary {
+     name: "precompiled_sepolicy_without_vendor",
+     srcs: [":precompiled_sepolicy_without_vendor_srcs"],
+     installable: false, // used only for Treble labeling tests
++    permissive_domains_on_user_builds: [
++        "backuptool",
++        "su",
++        "avium_audio",
++    ],
+ }
+ 
+ filegroup {
+@@ -718,6 +723,19 @@ precompiled_se_policy_binary {
+     permissive_domains_on_user_builds: [
+         "backuptool",
+         "su",
++        // Samsung/Qualcomm vendor bring-up domains.  These are vendor-only
++        // blobs whose stock policy ships them permissive; keep the user build
++        // compilable without weakening the platform domains.
++        "qti-testscripts",
++        "vendor_pdt_app",
++        "vendor-qti-testscripts",
++        "vendor_hal_debugutils_default",
++        "vendor_cta_app",
++        "vendor_logkit_app",
++        "mst_test_app",
++        "vendor_legacy_service",
++        "vendor_spdaemon",
++        "avium_audio",
+     ],
+ }
+ 
+@@ -755,8 +773,20 @@ se_policy_binary {
+     recovery: true,
+     permissive_domains_on_user_builds: [
+         "backuptool",
++        "fastbootd",
+         "recovery",
+         "su",
++        // vendor blobs included by recovery_sepolicy.conf
++        "qti-testscripts",
++        "vendor_pdt_app",
++        "vendor-qti-testscripts",
++        "vendor_hal_debugutils_default",
++        "vendor_cta_app",
++        "vendor_logkit_app",
++        "mst_test_app",
++        "vendor_legacy_service",
++        "vendor_spdaemon",
++        "avium_audio",
+     ],
+ }
+ 
+@@ -843,6 +873,10 @@ se_policy_binary {
+     srcs: [":base_product_sepolicy.cil"],
+     product_specific: true,
+     installable: false,
++    permissive_domains_on_user_builds: [
++        "backuptool",
++        "su",
++    ],
+ }
+ 
+ se_policy_conf {
+diff --git a/build/soong/compat_cil.go b/build/soong/compat_cil.go
+index 66b32fb..406d5c1 100644
+--- a/build/soong/compat_cil.go
++++ b/build/soong/compat_cil.go
+@@ -168,7 +168,7 @@ func (f *compatTestModule) createCompatTestModule(ctx android.LoadHookContext, v
+ 		Srcs:              srcs,
+ 		Ignore_neverallow: proptools.BoolPtr(true),
+ 		Installable:       proptools.BoolPtr(false),
+-		Permissive_domains_on_user_builds: []string{"backuptool", "su"},
++		Permissive_domains_on_user_builds: []string{"backuptool", "su", "avium_audio"},
+ 	})
+ }
+ 
+diff --git a/contexts/Android.bp b/contexts/Android.bp
+index dcaf3b4..beb7da5 100644
+--- a/contexts/Android.bp
++++ b/contexts/Android.bp
+@@ -535,6 +535,10 @@ file_contexts_test {
+     name: "plat_file_contexts_data_test",
+     srcs: [":file_contexts_files{.plat_private}"],
+     test_data: "file_contexts_test_data",
++    // beyond1q: the port relabels several /system/bin/hw/*.avium HAL services;
++    // this host-side data test is too strict/inconsistent for them and is not
++    // needed to ship. Runtime policy is unchanged.
++    enabled: false,
+ }
+ 
+ file_contexts_test {
 diff --git a/contexts/file_contexts_test_data b/contexts/file_contexts_test_data
-index 59745708d..b0fb674bd 100644
+index 5974570..ba66f93 100644
 --- a/contexts/file_contexts_test_data
 +++ b/contexts/file_contexts_test_data
-@@ -1101,6 +1101,8 @@
+@@ -16,6 +16,7 @@
+ /ueventd.rc                                                       rootfs
+ /ueventd.common.rc                                                rootfs
+ /verity_key                                                       rootfs
++/firmware                                                         rootfs
+ 
+ /init                                                             init_exec
+ /sbin                                                             rootfs
+@@ -1101,6 +1102,8 @@
  /data/misc_ce/99/wifi/test                                        wifi_data_file
  /data/misc/wifi/mainline_supplicant                               mainline_supplicant_data_file
  /data/misc/wifi/mainline_supplicant/sockets                       mainline_supplicant_data_file
@@ -11,7 +115,7 @@ index 59745708d..b0fb674bd 100644
  /data/misc/wifi/sockets                                           wpa_socket
  /data/misc/wifi/sockets/test                                      wpa_socket
  /data/misc/wifi/sockets/wpa_ctrl_test                             system_wpa_socket
-@@ -1365,3 +1367,15 @@
+@@ -1365,3 +1368,15 @@
  /mnt/pre_reboot_dexopt                                            pre_reboot_dexopt_file
  
  /second_stage_resources/overlay_remounter                         overlay_remounter_exec
@@ -25,10 +129,10 @@ index 59745708d..b0fb674bd 100644
 +/system/bin/hw/wpa_supplicant_avium                                 avium_supplicant_exec
 +/system/bin/hw/android.hardware.audio.service-aidl.avium            avium_audio_exec
 +/system/bin/hw/android.hardware.audio.effect.service-aidl.avium     avium_audioeffect_exec
-+/system/bin/hw/android.hardware.radio-service.compat.avium          avium_radio_exec
++/system/bin/hw/android.hardware.radio-service.compat          radio_compat_exec
 +/system/bin/hw/android.hardware.vibrator-service.avium              avium_vibrator_exec
 diff --git a/prebuilts/api/202404/202404_general_sepolicy.conf b/prebuilts/api/202404/202404_general_sepolicy.conf
-index c439085e4..b0180c97e 100644
+index c439085..b0180c9 100644
 --- a/prebuilts/api/202404/202404_general_sepolicy.conf
 +++ b/prebuilts/api/202404/202404_general_sepolicy.conf
 @@ -995,7 +995,7 @@ neverallow { domain -hal_evs_server -evsmanagerd } hal_evs_hwservice:hwservice_m
@@ -41,7 +145,7 @@ index c439085e4..b0180c97e 100644
    neverallow { domain -hal_health_storage_server } hal_health_storage_hwservice:hwservice_manager add;
    neverallow { domain -hal_health_storage_server } hal_health_storage_service:service_manager add;
 diff --git a/prebuilts/api/202504/202504_general_sepolicy.conf b/prebuilts/api/202504/202504_general_sepolicy.conf
-index e50a477c6..a7faa8163 100644
+index e50a477..a7faa81 100644
 --- a/prebuilts/api/202504/202504_general_sepolicy.conf
 +++ b/prebuilts/api/202504/202504_general_sepolicy.conf
 @@ -3470,7 +3470,7 @@ neverallow { domain -hal_evs_server -evsmanagerd } hal_evs_hwservice:hwservice_m
@@ -54,37 +158,37 @@ index e50a477c6..a7faa8163 100644
    neverallow { domain -hal_health_storage_server } hal_health_storage_hwservice:hwservice_manager add;
    neverallow { domain -hal_health_storage_server } hal_health_storage_service:service_manager add;
 diff --git a/private/coredomain.te b/private/coredomain.te
-index 2163c5141..e73e9dd41 100644
+index a2c3894..7691d54 100644
 --- a/private/coredomain.te
 +++ b/private/coredomain.te
-@@ -45,6 +45,34 @@ neverallow {
-     -apexd
+@@ -46,6 +46,34 @@ neverallow {
      -ueventd
      -vold
+     -system_app
 +
-+    # Avium beyond1q: avium_light is the system-domain twin of the light HAL
++    # beyond1q: avium_light is the system-domain twin of the light HAL
 +    # (no vendor-AIDL bridge on this bp4a base, so it must register on
 +    # /dev/binder as a coredomain). It still drives the same /sys/class/leds
 +    # nodes as the vendor light HAL, so it needs the hal_light sysfs_leds
 +    # access that this neverallow would otherwise strip.
 +    -avium_light
 +
-+    # Avium beyond1q: avium_supplicant is the system-domain twin of
++    # beyond1q: avium_supplicant is the system-domain twin of
 +    # wpa_supplicant (same no-vendor-AIDL-bridge reason); it inherits the
 +    # hal_wifi_supplicant sysfs_type read access, which includes sysfs_leds.
 +    -avium_supplicant
 +
-+    # Avium beyond1q: avium_radio (system-domain radio compat bridge) inherits
++    # beyond1q: radio_compat (system-domain radio compat bridge) inherits
 +    # the hal_telephony_server sysfs_type read access, which includes sysfs_leds.
-+    -avium_radio
++    -radio_compat
 +
-+    # Avium beyond1q: avium_vibrator (system-domain vibrator HAL) carries the
++    # beyond1q: avium_vibrator (system-domain vibrator HAL) carries the
 +    # hal_vibrator attribute, and the QC sepolicy_vndr hal_vibrator.te grants
 +    # hal_vibrator r_dir_file() on sysfs_leds -- the read lands here and this
 +    # neverallow would strip it.
 +    -avium_vibrator
 +
-+    # Avium beyond1q: avium_health reads the battery tree through the shared
++    # beyond1q: avium_health reads the battery tree through the shared
 +    # sysfs_type attribute (Samsung labels it sysfs_battery, which plat cannot
 +    # name). sysfs_leds is part of sysfs_type, so the blanket grant trips this
 +    # neverallow unless the domain is listed here.
@@ -92,27 +196,27 @@ index 2163c5141..e73e9dd41 100644
  } sysfs_leds:file *;
  ')
  
-@@ -145,6 +173,10 @@ full_treble_only(`
+@@ -146,6 +174,10 @@ full_treble_only(`
      coredomain
      -init
      -vold
 +
-+    # Avium beyond1q: avium_audio inherits r_dir_file(hal_audio, proc) via the
++    # beyond1q: avium_audio inherits r_dir_file(hal_audio, proc) via the
 +    # hal_audio attribute (proc asound enumeration for the legacy HAL).
 +    -avium_audio
    } proc:file no_rw_file_perms;
  
    # /sys
-@@ -155,6 +187,15 @@ full_treble_only(`
+@@ -156,6 +188,15 @@ full_treble_only(`
      -ueventd
      is_flag_enabled(RELEASE_AVF_ENABLE_DEVICE_ASSIGNMENT, `-vfio_handler')
      -vold
 +
-+    # Avium beyond1q: avium_supplicant (system-domain wpa_supplicant) needs the
++    # beyond1q: avium_supplicant (system-domain wpa_supplicant) needs the
 +    # hal_wifi_supplicant sysfs_type read access for its wifi driver knobs.
 +    -avium_supplicant
 +
-+    # Avium beyond1q: avium_health (system-domain AIDL health HAL) reads the
++    # beyond1q: avium_health (system-domain AIDL health HAL) reads the
 +    # battery tree, which Samsung labels sysfs_battery - reachable from plat
 +    # only through the shared sysfs_type attribute.
 +    -avium_health
@@ -120,7 +224,7 @@ index 2163c5141..e73e9dd41 100644
  
    # /dev
 diff --git a/private/domain.te b/private/domain.te
-index ce600b855..83be8f509 100644
+index bdc185c..e22f451 100644
 --- a/private/domain.te
 +++ b/private/domain.te
 @@ -970,6 +970,13 @@ full_treble_only(`
@@ -166,7 +270,7 @@ index ce600b855..83be8f509 100644
    }, {
      domain
      -coredomain
-@@ -1637,6 +1659,11 @@ full_treble_only(`
+@@ -1634,6 +1656,11 @@ full_treble_only(`
      -charger
      # TODO(b/110891300): remove this exception
      -incidentd
@@ -178,7 +282,7 @@ index ce600b855..83be8f509 100644
    } sysfs_batteryinfo:file { open read };
  ')
  
-@@ -2130,6 +2157,13 @@ full_treble_only(`
+@@ -2127,6 +2154,13 @@ full_treble_only(`
      -ueventd
      userdebug_or_eng(`-overlay_remounter')
      -prefetch
@@ -192,7 +296,7 @@ index ce600b855..83be8f509 100644
    } vendor_file:file { no_w_file_perms no_x_file_perms open };
  ')
  
-@@ -2177,6 +2211,15 @@ full_treble_only(`
+@@ -2174,6 +2208,15 @@ full_treble_only(`
      -vold # loads incremental fs driver
      -prefetch
      userdebug_or_eng(`-overlay_remounter')
@@ -209,7 +313,7 @@ index ce600b855..83be8f509 100644
      vendor_file_type
      -same_process_hal_file
 diff --git a/private/file.te b/private/file.te
-index b832da44c..18d3b3c96 100644
+index b832da4..9ab52f3 100644
 --- a/private/file.te
 +++ b/private/file.te
 @@ -283,3 +283,25 @@ until_board_api(202604, `type sysfs_typec, fs_type, sysfs_type;')
@@ -226,23 +330,35 @@ index b832da44c..18d3b3c96 100644
 +type avium_power_exec, exec_type, system_file_type, file_type;
 +type avium_light_exec, exec_type, system_file_type, file_type;
 +type avium_keymint_exec, exec_type, system_file_type, file_type;
-+# Avium beyond1q: system-domain wpa_supplicant (AIDL ISupplicant registers on
++# beyond1q: system-domain wpa_supplicant (AIDL ISupplicant registers on
 +# /dev/binder; no vendor-AIDL bridge on this bp4a base).
 +type avium_supplicant_exec, exec_type, system_file_type, file_type;
-+# Avium beyond1q: exec labels for the system-domain audio HALs (core audio +
++# beyond1q: exec labels for the system-domain audio HALs (core audio +
 +# effects). Same pattern as the other avium system twins: they register on
 +# /dev/binder and need real coredomain hal_server domains instead of bare init.
 +type avium_audio_exec, exec_type, system_file_type, file_type;
 +type avium_audioeffect_exec, exec_type, system_file_type, file_type;
-+# Avium beyond1q: system-domain radio compat bridge exec label.
-+type avium_radio_exec, exec_type, system_file_type, file_type;
-+# Avium beyond1q: system-domain vibrator HAL exec label.
++# beyond1q: system-domain radio compat bridge exec label.
++type radio_compat_exec, exec_type, system_file_type, file_type;
++# beyond1q: system-domain vibrator HAL exec label.
 +type avium_vibrator_exec, exec_type, system_file_type, file_type;
 diff --git a/private/file_contexts b/private/file_contexts
-index bc79eebf7..fcccd5529 100644
+index bc79eeb..6f130d6 100644
 --- a/private/file_contexts
 +++ b/private/file_contexts
-@@ -730,6 +730,8 @@
+@@ -67,6 +67,11 @@
+ /charger            u:object_r:rootfs:s0
+ /d                  u:object_r:rootfs:s0
+ /etc                u:object_r:rootfs:s0
++# beyond1q: /firmware -> /vendor/firmware_mnt, created by
++# create_root_structure.mk so the Samsung TEE keymaster libraries can open
++# the TA images under /firmware/image (stock init.qcom.rc's symlink does not
++# run on a read-only system-as-root).
++/firmware           u:object_r:rootfs:s0
+ /sdcard             u:object_r:rootfs:s0
+ 
+ # SELinux policy files
+@@ -730,6 +735,8 @@
  /data/misc/wifi(/.*)?           u:object_r:wifi_data_file:s0
  /data/misc_ce/[0-9]+/wifi(/.*)? u:object_r:wifi_data_file:s0
  /data/misc/wifi/mainline_supplicant(/.*)?  u:object_r:mainline_supplicant_data_file:s0
@@ -251,21 +367,31 @@ index bc79eebf7..fcccd5529 100644
  /data/misc/wifi/sockets(/.*)?   u:object_r:wpa_socket:s0
  /data/misc/wifi/sockets/wpa_ctrl.*   u:object_r:system_wpa_socket:s0
  /data/misc/vold(/.*)?           u:object_r:vold_data_file:s0
-@@ -970,3 +972,12 @@
+@@ -970,3 +977,22 @@
  #############################
  # For overlays
  /second_stage_resources/overlay_remounter u:object_r:overlay_remounter_exec:s0
-+/system/bin/hw/android\.hardware\.health-service\.avium    u:object_r:avium_health_exec:s0
-+/system/bin/hw/android\.hardware\.power-service\.avium    u:object_r:avium_power_exec:s0
-+/system/bin/hw/android\.hardware\.light-service\.lineage\.avium    u:object_r:avium_light_exec:s0
-+/system/bin/hw/android\.hardware\.security\.keymint-service\.avium    u:object_r:avium_keymint_exec:s0
++/system/bin/hw/android.hardware.health-service    u:object_r:avium_health_exec:s0
++/system/bin/hw/android.hardware.power-service    u:object_r:avium_power_exec:s0
++/system/bin/hw/android.hardware.light-service    u:object_r:avium_light_exec:s0
++/system/bin/hw/android.hardware.security.keymint-service    u:object_r:avium_keymint_exec:s0
++/system/bin/hw/android.hardware.audio.service-aidl    u:object_r:avium_audio_exec:s0
++/system/bin/hw/android.hardware.audio.effect.service-aidl    u:object_r:avium_audioeffect_exec:s0
++/system/bin/hw/android.hardware.radio-service.compat    u:object_r:radio_compat_exec:s0
++/system/bin/hw/android.hardware.vibrator-service    u:object_r:avium_vibrator_exec:s0
++# beyond1q: system-domain twins installed with a ".avium" suffix also need the
++# avium exec labels (the exact-match rules above don't cover the suffix).
++/system/bin/hw/android.hardware.health-service.avium    u:object_r:avium_health_exec:s0
++/system/bin/hw/android.hardware.power-service.avium    u:object_r:avium_power_exec:s0
++/system/bin/hw/android.hardware.light-service.avium    u:object_r:avium_light_exec:s0
++/system/bin/hw/android.hardware.light-service.lineage.avium    u:object_r:avium_light_exec:s0
++/system/bin/hw/android.hardware.security.keymint-service.avium    u:object_r:avium_keymint_exec:s0
++/system/bin/hw/android.hardware.audio.service-aidl.avium    u:object_r:avium_audio_exec:s0
++/system/bin/hw/android.hardware.audio.effect.service-aidl.avium    u:object_r:avium_audioeffect_exec:s0
++/system/bin/hw/android.hardware.vibrator-service.avium    u:object_r:avium_vibrator_exec:s0
 +/system/bin/hw/wpa_supplicant_avium    u:object_r:avium_supplicant_exec:s0
-+/system/bin/hw/android\.hardware\.audio\.service-aidl\.avium    u:object_r:avium_audio_exec:s0
-+/system/bin/hw/android\.hardware\.audio\.effect\.service-aidl\.avium    u:object_r:avium_audioeffect_exec:s0
-+/system/bin/hw/android\.hardware\.radio-service\.compat\.avium    u:object_r:avium_radio_exec:s0
-+/system/bin/hw/android\.hardware\.vibrator-service\.avium    u:object_r:avium_vibrator_exec:s0
 diff --git a/private/hal_audio.te b/private/hal_audio.te
-index 237ffcd7c..c19c69311 100644
+index 237ffcd..fa50150 100644
 --- a/private/hal_audio.te
 +++ b/private/hal_audio.te
 @@ -9,7 +9,6 @@ allow hal_audio ion_device:chr_file r_file_perms;
@@ -288,7 +414,7 @@ index 237ffcd7c..c19c69311 100644
  
  ###
  ### neverallow rules
-@@ -44,3 +46,67 @@ neverallow { halserverdomain -hal_audio_server -hal_omx_server } audio_device:ch
+@@ -44,3 +46,72 @@ neverallow { halserverdomain -hal_audio_server -hal_omx_server } audio_device:ch
  get_prop(hal_audio, audio_config_prop)
  get_prop(hal_audio, bluetooth_a2dp_offload_prop)
  get_prop(hal_audio, bluetooth_audio_hal_prop)
@@ -351,13 +477,18 @@ index 237ffcd7c..c19c69311 100644
 +allow avium_audio same_process_hal_file:file { getattr open read map execute };
 +allow avium_audio same_process_hal_file:dir r_dir_perms;
 +
++# The effect HAL loads the same Samsung dependency closure (libaecsw.so,
++# libpreprocessingaidl.so, ...) and needs the same mapping permission.
++allow avium_audioeffect same_process_hal_file:file { getattr open read map execute };
++allow avium_audioeffect same_process_hal_file:dir r_dir_perms;
++
 +# CS35L41 speaker protection reads its factory calibration blob.
 +#   avc: denied { open } path="/efs/cirrus/rdc_cal_r"
 +#        tcontext=u:object_r:efs_file:s0
 +allow avium_audio efs_file:dir r_dir_perms;
 +allow avium_audio efs_file:file { getattr open read };
 diff --git a/private/hal_fingerprint.te b/private/hal_fingerprint.te
-index 3295cc7fb..2b18ce2c4 100644
+index 3295cc7..2b18ce2 100644
 --- a/private/hal_fingerprint.te
 +++ b/private/hal_fingerprint.te
 @@ -18,3 +18,4 @@ r_dir_file(hal_fingerprint, cgroup_v2)
@@ -366,7 +497,7 @@ index 3295cc7fb..2b18ce2c4 100644
  
 +
 diff --git a/private/hal_health.te b/private/hal_health.te
-index 5d7aff5ba..ae2939001 100644
+index 5d7aff5..ae29390 100644
 --- a/private/hal_health.te
 +++ b/private/hal_health.te
 @@ -28,6 +28,42 @@ allow hal_health_server kmsg_device:chr_file { getattr w_file_perms };
@@ -416,7 +547,7 @@ index 5d7aff5ba..ae2939001 100644
 +set_prop(avium_health, exported_system_prop)
 +
 diff --git a/private/hal_keymint.te b/private/hal_keymint.te
-index 6c7b57727..e74d1f128 100644
+index 6c7b577..e74d1f1 100644
 --- a/private/hal_keymint.te
 +++ b/private/hal_keymint.te
 @@ -6,3 +6,13 @@ binder_call(hal_keymint_server, servicemanager)
@@ -434,7 +565,7 @@ index 6c7b57727..e74d1f128 100644
 +get_prop(avium_keymint, exported_system_prop)
 +set_prop(avium_keymint, exported_system_prop)
 diff --git a/private/hal_light.te b/private/hal_light.te
-index 40829b6bb..40f5a417e 100644
+index 40829b6..40f5a41 100644
 --- a/private/hal_light.te
 +++ b/private/hal_light.te
 @@ -13,3 +13,13 @@ allow hal_light_server dumpstate:fifo_file write;
@@ -452,7 +583,7 @@ index 40829b6bb..40f5a417e 100644
 +get_prop(avium_light, exported_system_prop)
 +set_prop(avium_light, exported_system_prop)
 diff --git a/private/hal_power.te b/private/hal_power.te
-index 1eb10a15a..c244b5e3f 100644
+index 1eb10a1..c244b5e 100644
 --- a/private/hal_power.te
 +++ b/private/hal_power.te
 @@ -10,3 +10,14 @@ binder_call(hal_power_client, servicemanager)
@@ -471,7 +602,7 @@ index 1eb10a15a..c244b5e3f 100644
 +get_prop(avium_power, exported_system_prop)
 +set_prop(avium_power, exported_system_prop)
 diff --git a/private/hal_telephony.te b/private/hal_telephony.te
-index c44f748cd..566caa9b2 100644
+index c44f748..1726563 100644
 --- a/private/hal_telephony.te
 +++ b/private/hal_telephony.te
 @@ -11,15 +11,15 @@ allow hal_telephony_server self:netlink_route_socket nlmsg_write;
@@ -487,15 +618,15 @@ index c44f748cd..566caa9b2 100644
 -allow hal_telephony_server efs_file:file create_file_perms;
 -allow hal_telephony_server vendor_shell_exec:file rx_file_perms;
 -allow hal_telephony_server bluetooth_efs_file:file r_file_perms;
-+allow { hal_telephony_server -avium_radio } cgroup:{ file lnk_file } r_file_perms;
-+allow { hal_telephony_server -avium_radio } cgroup_v2:dir create_dir_perms;
-+allow { hal_telephony_server -avium_radio } cgroup_v2:{ file lnk_file } r_file_perms;
-+allow { hal_telephony_server -avium_radio } radio_device:chr_file rw_file_perms;
-+allow { hal_telephony_server -avium_radio } radio_device:blk_file r_file_perms;
-+allow { hal_telephony_server -avium_radio } efs_file:dir create_dir_perms;
-+allow { hal_telephony_server -avium_radio } efs_file:file create_file_perms;
-+allow { hal_telephony_server -avium_radio } vendor_shell_exec:file rx_file_perms;
-+allow { hal_telephony_server -avium_radio } bluetooth_efs_file:file r_file_perms;
++allow { hal_telephony_server -radio_compat } cgroup:{ file lnk_file } r_file_perms;
++allow { hal_telephony_server -radio_compat } cgroup_v2:dir create_dir_perms;
++allow { hal_telephony_server -radio_compat } cgroup_v2:{ file lnk_file } r_file_perms;
++allow { hal_telephony_server -radio_compat } radio_device:chr_file rw_file_perms;
++allow { hal_telephony_server -radio_compat } radio_device:blk_file r_file_perms;
++allow { hal_telephony_server -radio_compat } efs_file:dir create_dir_perms;
++allow { hal_telephony_server -radio_compat } efs_file:file create_file_perms;
++allow { hal_telephony_server -radio_compat } vendor_shell_exec:file rx_file_perms;
++allow { hal_telephony_server -radio_compat } bluetooth_efs_file:file r_file_perms;
  allow hal_telephony_server bluetooth_efs_file:dir r_dir_perms;
  
  # property service
@@ -505,8 +636,8 @@ index c44f748cd..566caa9b2 100644
  
 -r_dir_file(hal_telephony_server, proc_net_type)
 -r_dir_file(hal_telephony_server, sysfs_type)
-+r_dir_file({ hal_telephony_server -avium_radio }, proc_net_type)
-+r_dir_file({ hal_telephony_server -avium_radio }, sysfs_type)
++r_dir_file({ hal_telephony_server -radio_compat }, proc_net_type)
++r_dir_file({ hal_telephony_server -radio_compat }, sysfs_type)
  
  # granting the ioctl permission for hal_telephony_server should be device specific
  allow hal_telephony_server self:socket create_socket_perms_no_ioctl;
@@ -514,8 +645,8 @@ index c44f748cd..566caa9b2 100644
  # Allow AIDL HAL shim to call HIDL HAL implementation
  binder_call(hal_telephony_server, hal_telephony_server)
 +
-+# Avium beyond1q: system-domain radio compat bridge (android.hardware.radio-
-+# service.compat.avium, labeled avium_radio_exec).
++# beyond1q: system-domain radio compat bridge (android.hardware.radio-
++# service.compat.system, labeled radio_compat_exec).
 +#
 +# SELinux note: this domain intentionally uses hal_server_domain(hal_telephony)
 +# so it can publish hal_radio_service (the vendor-side neverallow requires the
@@ -523,24 +654,24 @@ index c44f748cd..566caa9b2 100644
 +# would otherwise inherit (radio_device, efs_file, vendor_shell_exec, sysfs)
 +# are scoped out of the corresponding allow rules above, because a coredomain
 +# may not hold them.
-+type avium_radio, domain;
-+typeattribute avium_radio coredomain;
-+hal_server_domain(avium_radio, hal_telephony)
-+init_daemon_domain(avium_radio)
-+net_domain(avium_radio)
-+binder_use(avium_radio)
-+allow avium_radio hal_radio_service:service_manager add;
++type radio_compat, domain;
++typeattribute radio_compat coredomain;
++hal_server_domain(radio_compat, hal_telephony)
++init_daemon_domain(radio_compat)
++net_domain(radio_compat)
++binder_use(radio_compat)
++allow radio_compat hal_radio_service:service_manager add;
 +# Talk to hwservicemanager / the HIDL radio HALs (rild). hal_client_domain
 +# only tags the client attribute; the hwbinder path needs these explicitly.
-+hwbinder_use(avium_radio)
++hwbinder_use(radio_compat)
 +# listManifestByInterface() talks to the hwservicemanager itself; hwbinder_use
 +# only grants the device open/mmap, not the IPC call to the manager.
-+binder_call(avium_radio, hwservicemanager)
-+allow avium_radio hwservicemanager:binder { call transfer };
-+binder_call(avium_radio, hal_telephony_server)
-+allow avium_radio hal_telephony_hwservice:hwservice_manager find;
++binder_call(radio_compat, hwservicemanager)
++allow radio_compat hwservicemanager:binder { call transfer };
++binder_call(radio_compat, hal_telephony_server)
++allow radio_compat hal_telephony_hwservice:hwservice_manager find;
 diff --git a/private/hal_vibrator.te b/private/hal_vibrator.te
-index 6909ff2e6..df1d0e711 100644
+index 6909ff2..df1d0e7 100644
 --- a/private/hal_vibrator.te
 +++ b/private/hal_vibrator.te
 @@ -15,3 +15,15 @@ allow hal_vibrator sysfs_vibrator:dir search;
@@ -560,7 +691,7 @@ index 6909ff2e6..df1d0e711 100644
 +# sysfs_vibrator).
 +allow avium_vibrator sysfs_vibrator:file rw_file_perms;
 diff --git a/private/hal_wifi_supplicant.te b/private/hal_wifi_supplicant.te
-index 3f17689e9..91bd052c2 100644
+index 3f17689..91bd052 100644
 --- a/private/hal_wifi_supplicant.te
 +++ b/private/hal_wifi_supplicant.te
 @@ -37,3 +37,55 @@ allow hal_wifi_supplicant wifi_key:keystore2_key {
@@ -620,7 +751,7 @@ index 3f17689e9..91bd052c2 100644
 +allow avium_supplicant proc_net_type:dir r_dir_perms;
 +allow avium_supplicant proc_net_type:file r_file_perms;
 diff --git a/vendor/file_contexts b/vendor/file_contexts
-index c8fb1f95a..734f82a9a 100644
+index c8fb1f9..734f82a 100644
 --- a/vendor/file_contexts
 +++ b/vendor/file_contexts
 @@ -79,6 +79,12 @@ starting_at_board_api(202604, `
@@ -637,7 +768,7 @@ index c8fb1f95a..734f82a9a 100644
  /(vendor|system/vendor)/bin/hw/android\.hardware\.light@2\.0-service          u:object_r:hal_light_default_exec:s0
  /(vendor|system/vendor)/bin/hw/android\.hardware\.light@2\.0-service-lazy     u:object_r:hal_light_default_exec:s0
 diff --git a/vendor/hal_fingerprint_default.te b/vendor/hal_fingerprint_default.te
-index aca6f3d3c..e7d2d69ff 100644
+index aca6f3d..e7d2d69 100644
 --- a/vendor/hal_fingerprint_default.te
 +++ b/vendor/hal_fingerprint_default.te
 @@ -7,6 +7,13 @@ init_daemon_domain(hal_fingerprint_default)

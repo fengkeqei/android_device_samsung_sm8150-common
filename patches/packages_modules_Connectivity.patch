@@ -1,5 +1,5 @@
 diff --git a/bpf/loader/NetBpfLoad.cpp b/bpf/loader/NetBpfLoad.cpp
-index 238864798b..6c17d6d773 100644
+index 2388647..6c17d6d 100644
 --- a/bpf/loader/NetBpfLoad.cpp
 +++ b/bpf/loader/NetBpfLoad.cpp
 @@ -1619,16 +1619,17 @@ static int doLoad(char** argv, char * const envp[]) {
@@ -25,7 +25,7 @@ index 238864798b..6c17d6d773 100644
  
      // 25Q4 bumps the kernel requirement up to 5.10
 diff --git a/bpf/netd/BpfHandler.cpp b/bpf/netd/BpfHandler.cpp
-index 7367ec5e97..bb15eb6d55 100644
+index 7367ec5..bb15eb6 100644
 --- a/bpf/netd/BpfHandler.cpp
 +++ b/bpf/netd/BpfHandler.cpp
 @@ -97,13 +97,16 @@ static Status initPrograms(const char* cg2_path) {

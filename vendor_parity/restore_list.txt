@@ -26,7 +26,11 @@
 #   /lib64/android.hardware.security.keymint-V1-ndk.so         (Round 40b manual inject)
 #   /lib64/android.hardware.wifi.supplicant-V4-ndk.so          (v4 -> v3 downgrade)
 #   /lib64/android.system.keystore2-V1-ndk.so                  (Round 40b manual inject)
-/etc/vintf/manifest/android.hardware.wifi.supplicant.xml
+# Round 80: the supplicant binary, its init rc and its VINTF fragment are now
+# real build products (Android.bp: samsung_wpa_supplicant /
+# samsung_wpa_supplicant_rc / samsung_vintf_wifi_supplicant_hidl). Restoring
+# the seed's AIDL fragment would re-declare the uwu service and shadow the
+# HIDL one.
 /lib64/android.hardware.security.keymint-V1-ndk.so
 /lib64/android.hardware.wifi.supplicant-V4-ndk.so
 /lib64/android.system.keystore2-V1-ndk.so
@@ -37,7 +41,6 @@
 /bin/hw/android.hardware.memtrack@1.0-service
 /bin/hw/android.hardware.sensors@2.0-service.multihal
 /bin/hw/vendor.samsung.hardware.light-service
-/bin/hw/wpa_supplicant
 /bin/init.qcom.usb.sh
 /etc/acdbdata/Bluetooth_cal.acdb
 /etc/acdbdata/Codec_cal.acdb
@@ -57,7 +60,6 @@
 /etc/init/android.hardware.memtrack@1.0-service.rc
 /etc/init/android.hardware.sensors@2.0-service-multihal.rc
 /etc/init/android.hardware.tetheroffload-service.example.rc
-/etc/init/android.hardware.wifi.supplicant-service.rc
 /etc/init/hw/init.qcom.usb.rc
 /etc/init/samsung.software.media.c2@1.0-service.rc.disabled
 /etc/light-service.lineage.xml.bak
@@ -71,8 +73,9 @@
 /etc/vintf/manifest/android.hardware.tetheroffload.xml
 /etc/vintf/manifest/los_backfill.xml
 /etc/vintf/manifest/vendor.qti.hardware.bluetooth_audio@2.0.xml
-/etc/wifi/p2p_supplicant.conf
-/etc/wifi/wpa_supplicant.conf
+# Round 80: /etc/wifi/{p2p_,}wpa_supplicant.conf are build products now and are
+# the configs the Samsung supplicant was validated with; restoring the seed's
+# stock copies would silently swap them.
 /lib/android.hardware.audio.common-util.so
 /lib/android.hardware.audio.common@6.0-util.so
 /lib/android.hardware.audio.common@6.0.so

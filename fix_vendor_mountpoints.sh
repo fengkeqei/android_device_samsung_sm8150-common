@@ -213,8 +213,8 @@ for stale in /bin/hw/android.hardware.graphics.composer@2.4-service \
 done
 echo "removed stock composer@2.4-service"
 
-# v132bw41b: drop the vendor AIDL audio service rc. The system-domain avium
-# twin (android.hardware.audio.service-aidl.avium, service name
+# v132bw41b: drop the vendor AIDL audio service rc. The system-domain uwu
+# twin (android.hardware.audio.service-aidl.uwu, service name
 # vendor.audio-hal-aidl, registers on /dev/binder) takes over the slot; two
 # audio HAL processes cannot coexist - the sound card is single-owner and the
 # second instance deadlocks audioserver's getDevice -> AudioService main

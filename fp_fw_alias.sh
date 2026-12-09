@@ -11,10 +11,16 @@
 # "BAuth_Hat_OP fail rv : 28".
 IMG=/vendor/firmware_mnt/image
 [ -f "$IMG/skeymast.mdt" ] || exit 0
+# beyond1q: the APNHLOS partition is mounted read-only at post-fs-data, so writing the aliases
+# failed silently on every boot (keymaster64.* was never created). Remount rw to provision them;
+# they live on this persistent physical partition, so this only does real work on the first boot
+# after a firmware flash (the [ -e ] check keeps it idempotent), then restore ro.
+mount -o rw,remount /vendor/firmware_mnt 2>/dev/null
 for f in "$IMG"/skeymast.*; do
     n="$IMG/keymaster64.${f##*.}"
     [ -e "$n" ] && continue
     : > "$n" || continue
     cat "$f" > "$n" || rm -f "$n"
 done
+mount -o ro,remount /vendor/firmware_mnt 2>/dev/null
 exit 0

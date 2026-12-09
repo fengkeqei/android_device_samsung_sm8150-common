@@ -1,0 +1,16 @@
+# Samsung/Broadcom AIDL hostapd (stock OneUI hostapd, BCM4375-native).
+# Same contract as stock: a lazily-started AIDL IHostapd/default service that
+# A16 framework's HostapdHalAidlImp talks to, and that drives the bcmdhd AP path.
+service hostapd /vendor/bin/hw/hostapd
+    interface aidl android.hardware.wifi.hostapd.IHostapd/default
+    class main
+    capabilities NET_ADMIN NET_RAW
+    user wifi
+    group wifi net_raw net_admin
+    disabled
+    oneshot
+
+on post-fs-data
+    mkdir /data/vendor/wifi 0770 wifi wifi
+    mkdir /data/vendor/wifi/hostapd 0770 wifi wifi
+    mkdir /data/vendor/wifi/hostapd/sockets 0770 wifi wifi

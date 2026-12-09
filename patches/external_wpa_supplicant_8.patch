@@ -1,6 +1,182 @@
+diff --git a/hostapd/aidl/hostapd.cpp b/hostapd/aidl/hostapd.cpp
+index 02766b3..5b3c830 100644
+--- a/hostapd/aidl/hostapd.cpp
++++ b/hostapd/aidl/hostapd.cpp
+@@ -469,6 +469,13 @@ std::string CreateHostapdConfig(
+ 		encryption_config_as_string = StringPrintf(
+ 			"wpa=2\n"
+ 			"rsn_pairwise=%s\n"
++			/* Avium: hostapd's default wpa_key_mgmt is
++			 * WPA_KEY_MGMT_IEEE8021X, so a WPA2-PSK SoftAP config
++			 * without this line ends up with wpa_auth=0x80
++			 * (WPA_AUTH_UNSPECIFIED, i.e. 802.1X). PSK clients then
++			 * authenticate and are deauthenticated before
++			 * association. Spell out WPA-PSK explicitly. */
++			"wpa_key_mgmt=WPA-PSK\n"
+ #ifdef ENABLE_HOSTAPD_CONFIG_80211W_MFP_OPTIONAL
+ 			"ieee80211w=1\n"
+ #endif
+@@ -513,6 +520,11 @@ std::string CreateHostapdConfig(
+ 				"wpa_key_mgmt=%s\n"
+ 				"ieee80211w=1\n"
+ 				"sae_require_mfp=1\n"
++				/* HnP-only keeps the beacon and M3 RSNXE
++				 * consistent for Broadcom SAE offload (H2E
++				 * RSNXE bits were rejected by some clients
++				 * with reason 17). */
++				"sae_pwe=0\n"
+ 				"wpa_passphrase=%s\n"
+ 				"sae_password=%s",
+ 				is_60Ghz_band_only ? "GCMP" : "CCMP",
+@@ -544,7 +556,10 @@ std::string CreateHostapdConfig(
+ #else
+ 			"SAE",
+ #endif
+-			is_6Ghz_band_only ? 1 : 2,
++			/* HnP-only on 2.4/5 GHz: the offloaded SAE
++			 * firmware and hostapd must advertise the same
++			 * RSNXE in beacon and M3. 6 GHz keeps H2E. */
++			is_6Ghz_band_only ? 1 : 0,
+ 			nw_params.passphrase.c_str());
+ 		break;
+ 	case EncryptionType::WPA3_OWE_TRANSITION:
+diff --git a/src/ap/beacon.c b/src/ap/beacon.c
+index 3bff0ae..292c71b 100644
+--- a/src/ap/beacon.c
++++ b/src/ap/beacon.c
+@@ -2510,8 +2510,7 @@ int ieee802_11_build_ap_params(struct hostapd_data *hapd,
+ 	 */
+ 	if (wpa_key_mgmt_sae(hapd->conf->wpa_key_mgmt |
+ 			     hapd->conf->rsn_override_key_mgmt |
+-			     hapd->conf->rsn_override_key_mgmt_2) &&
+-	    (hapd->iface->drv_flags2 & WPA_DRIVER_FLAGS2_SAE_OFFLOAD_AP)) {
++			     hapd->conf->rsn_override_key_mgmt_2)) {
+ 		if (hostapd_sae_pk_in_use(hapd->conf)) {
+ 			wpa_printf(MSG_ERROR,
+ 				   "SAE PK not supported with SAE offload");
+diff --git a/src/ap/hostapd.c b/src/ap/hostapd.c
+index 7f2ebec..133c801 100644
+--- a/src/ap/hostapd.c
++++ b/src/ap/hostapd.c
+@@ -58,6 +58,67 @@
+ #include "wpa_auth_kay.h"
+ #include "hw_features.h"
+ 
++/*
++ * beyond1q: Samsung/Broadcom bcmdhd on sm8150 exposes a broadcom "android
++ * private command" channel on the netdev (ioctl SIOCDEVPRIVATE+1 with
++ * android_wifi_priv_cmd, see drivers/net/wireless/broadcom/bcmdhd_101_16/
++ * wl_android.c).  The firmware only runs HE (802.11ax) in AP mode when the
++ * WL_HE_FEATURES_HE_AP bit is set through "HAPD_SET_AX_MODE", which is what
++ * the stock Samsung hostapd does when vendor.wifiap.axmode is on.  The AOSP
++ * hostapd never sent it, so SoftAP stayed at 11ac even with ieee80211ax=1 and
++ * the kernel advertising HE capabilities.  The hal_wifi_hostapd_server SELinux
++ * policy already allows this ioctl (priv_sock_ioctls covers SIOCDEVPRIVATE..)
++ * and the service line carries CAP_NET_ADMIN.
++ */
++#if defined(CONFIG_IEEE80211AX) && defined(__linux__)
++#include <sys/ioctl.h>
++#include <sys/socket.h>
++#include <net/if.h>
++#include <linux/sockios.h>
++#include <unistd.h>
++#include <errno.h>
++#include <string.h>
++
++struct bcm_android_wifi_priv_cmd {
++	char *buf;
++	int used_len;
++	int total_len;
++};
++
++static int bcm_android_set_he_ap_mode(const char *ifname, int enable)
++{
++	struct ifreq ifr;
++	struct bcm_android_wifi_priv_cmd priv_cmd;
++	char cmd[64];
++	int fd, ret;
++
++	if (!ifname || !ifname[0])
++		return -1;
++
++	fd = socket(AF_INET, SOCK_DGRAM, 0);
++	if (fd < 0)
++		return -1;
++
++	memset(&ifr, 0, sizeof(ifr));
++	strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
++	snprintf(cmd, sizeof(cmd), "HAPD_SET_AX_MODE %d", enable ? 1 : 0);
++	memset(&priv_cmd, 0, sizeof(priv_cmd));
++	priv_cmd.buf = cmd;
++	priv_cmd.total_len = strlen(cmd) + 1;
++	ifr.ifr_data = (char *) &priv_cmd;
++
++	ret = ioctl(fd, SIOCDEVPRIVATE + 1, &ifr);
++	if (ret < 0)
++		wpa_printf(MSG_ERROR, "beyond1q: HAPD_SET_AX_MODE %d on %s failed: %s",
++			   enable ? 1 : 0, ifname, strerror(errno));
++	else
++		wpa_printf(MSG_INFO, "beyond1q: HAPD_SET_AX_MODE %d on %s ok",
++			   enable ? 1 : 0, ifname);
++	close(fd);
++	return ret;
++}
++#endif /* CONFIG_IEEE80211AX && __linux__ */
++
+ 
+ static int hostapd_flush_old_stations(struct hostapd_data *hapd, u16 reason);
+ #ifdef CONFIG_WEP
+@@ -1303,6 +1364,13 @@ static int hostapd_start_beacon(struct hostapd_data *hapd,
+ {
+ 	struct hostapd_bss_config *conf = hapd->conf;
+ 
++#if defined(CONFIG_IEEE80211AX) && defined(__linux__)
++	/* beyond1q: turn on the firmware HE_AP feature bit before the HE
++	 * capabilities get into the beacon/assoc response. */
++	if (hapd->iconf && hapd->iconf->ieee80211ax)
++		bcm_android_set_he_ap_mode(conf->iface, 1);
++#endif /* CONFIG_IEEE80211AX && __linux__ */
++
+ 	if (!conf->start_disabled && ieee802_11_set_beacon(hapd) < 0)
+ 		return -1;
+ 
+diff --git a/src/ap/wpa_auth_ie.c b/src/ap/wpa_auth_ie.c
+index 83ae4e0..19ffa87 100644
+--- a/src/ap/wpa_auth_ie.c
++++ b/src/ap/wpa_auth_ie.c
+@@ -1254,6 +1254,29 @@ wpa_validate_wpa_ie(struct wpa_authenticator *wpa_auth,
+ 			break;
+ 		}
+ 	}
++#ifdef CONFIG_SAE
++	if (!sm->pmksa && wpa_key_mgmt_sae(sm->wpa_key_mgmt) &&
++	    data.num_pmkid) {
++		/* Avium: with Broadcom SAE offload the firmware derives the
++		 * PMK/PMKID and the PMKID it reports may not match the PMKID
++		 * the client computed from the same PMK (the client's value
++		 * remains constant in its assoc request, and hostapd's own
++		 * HMAC calculation can differ). The client also compares the
++		 * RSN IE in M3 with the one in its (Re)AssocReq and aborts
++		 * with reason 17 on any PMKID difference. Match the cached
++		 * SAE PMKSA by STA address and adopt the client's PMKID so
++		 * M3 carries exactly what the client expects. The PMK itself
++		 * still comes from the SAE offload result. */
++		sm->pmksa = pmksa_cache_auth_get(wpa_auth->pmksa, sm->addr,
++						 NULL);
++		if (sm->pmksa) {
++			os_memcpy(sm->pmksa->pmkid, data.pmkid, PMKID_LEN);
++			pmkid = sm->pmksa->pmkid;
++			wpa_auth_vlogger(wpa_auth, sm->addr, LOGGER_DEBUG,
++					 "SAE offload: matched PMKSA by address; adopted STA PMKID");
++		}
++	}
++#endif /* CONFIG_SAE */
+ 	for (i = 0; sm->pmksa == NULL && wpa_auth->conf.okc &&
+ 		     i < data.num_pmkid; i++) {
+ 		struct wpa_auth_okc_iter_data idata;
 diff --git a/src/crypto/avium_keystore_stub.c b/src/crypto/avium_keystore_stub.c
 new file mode 100644
-index 00000000..8a164eb5
+index 0000000..8a164eb
 --- /dev/null
 +++ b/src/crypto/avium_keystore_stub.c
 @@ -0,0 +1,17 @@
@@ -21,11 +197,269 @@ index 00000000..8a164eb5
 +	(void)key_id;
 +	return NULL;
 +}
+diff --git a/src/drivers/driver.h b/src/drivers/driver.h
+index 209681a..65b45b1 100644
+--- a/src/drivers/driver.h
++++ b/src/drivers/driver.h
+@@ -6006,6 +6006,15 @@ enum wpa_event_type {
+ 	 */
+ 	EVENT_PORT_AUTHORIZED,
+ 
++	/**
++	 * EVENT_SAE_KEY - SAE PMK delivered by the driver
++	 *
++	 * Used with drivers that perform SAE authentication offload in
++	 * station mode. The PMK derived by the device is passed to
++	 * wpa_supplicant so that the 4-way handshake can be completed.
++	 */
++	EVENT_SAE_KEY,
++
+ 	/**
+ 	 * EVENT_STATION_OPMODE_CHANGED - Notify STA's HT/VHT operation mode
+ 	 * change event.
+@@ -7093,6 +7102,22 @@ union wpa_event_data {
+ 		const u8 *sta_addr;
+ 	} port_authorized;
+ 
++	/**
++	 * struct sae_key - Data for EVENT_SAE_KEY
++	 * @peer: BSSID of the AP
++	 * @pmk: PMK derived by the driver's SAE offload
++	 * @pmk_len: Length of the PMK in bytes
++	 *
++	 * SAE offload in station mode: the device performs SAE authentication
++	 * and reports the resulting PMK so that wpa_supplicant can complete
++	 * the 4-way handshake.
++	 */
++	struct sae_key {
++		const u8 *peer;
++		const u8 *pmk;
++		size_t pmk_len;
++	} sae_key;
++
+ 	/**
+ 	 * struct tid_link_map_info - Data for EVENT_TID_LINK_MAP
+ 	 */
+diff --git a/src/drivers/driver_common.c b/src/drivers/driver_common.c
+index a3a5590..bbaf763 100644
+--- a/src/drivers/driver_common.c
++++ b/src/drivers/driver_common.c
+@@ -85,6 +85,7 @@ const char * event_to_string(enum wpa_event_type event)
+ 	E2S(DFS_PRE_CAC_EXPIRED);
+ 	E2S(EXTERNAL_AUTH);
+ 	E2S(PORT_AUTHORIZED);
++	E2S(SAE_KEY);
+ 	E2S(STATION_OPMODE_CHANGED);
+ 	E2S(INTERFACE_MAC_CHANGED);
+ 	E2S(WDS_STA_INTERFACE_STATUS);
+diff --git a/src/drivers/driver_nl80211.c b/src/drivers/driver_nl80211.c
+index 0e4283f..52281d7 100644
+--- a/src/drivers/driver_nl80211.c
++++ b/src/drivers/driver_nl80211.c
+@@ -5221,6 +5221,13 @@ static int nl80211_put_freq_params(struct nl_msg *msg,
+ }
+ 
+ 
++/* Forward declaration: defined in the hostapd/supplicant section below. */
++static int nl80211_vendor_cmd(void *priv, unsigned int vendor_id,
++			      unsigned int subcmd, const u8 *data,
++			      size_t data_len, enum nested_attr nested_attr,
++			      struct wpabuf *buf);
++
++
+ static int wpa_driver_nl80211_set_ap(void *priv,
+ 				     struct wpa_driver_ap_params *params)
+ {
+@@ -5609,6 +5616,26 @@ static int wpa_driver_nl80211_set_ap(void *priv,
+ 			   ret, strerror(-ret));
+ 	} else {
+ 		link->beacon_set = 1;
++		/* Avium: the Broadcom FullMAC firmware performs SAE offload in
++		 * AP mode and needs the SAE passphrase itself. The generic
++		 * NL80211_ATTR_SAE_PASSWORD is only sent when the driver
++		 * advertises SAE_OFFLOAD_AP (bcmdhd does not). Send the
++		 * Broadcom vendor command after START_AP so the BSS exists;
++		 * bcmdhd tolerates the already-set wpa_auth and only installs
++		 * the PMK from this command. */
++		if (params->sae_password &&
++		    wpa_key_mgmt_sae(params->key_mgmt_suites)) {
++			int vret = nl80211_vendor_cmd(bss,
++						      0x001018 /* OUI_BRCM */,
++						      3 /* BRCM_VENDOR_SCMD_BCM_PSK */,
++						      (const u8 *) params->sae_password,
++						      os_strlen(params->sae_password),
++						      NESTED_ATTR_NOT_USED, NULL);
++			if (vret)
++				wpa_printf(MSG_DEBUG,
++					   "nl80211: BCM SAE passphrase vendor cmd failed: %d",
++					   vret);
++		}
+ 		nl80211_set_bss(bss, params->cts_protect, params->preamble,
+ 				params->short_slot_time, params->ht_opmode,
+ 				params->isolate, params->basic_rates,
+@@ -7326,6 +7353,11 @@ fail:
+ }
+ 
+ 
++static int nl80211_vendor_cmd(void *priv, unsigned int vendor_id,
++			      unsigned int subcmd, const u8 *data,
++			      size_t data_len, enum nested_attr nested_attr,
++			      struct wpabuf *buf);
++
+ static int wpa_driver_nl80211_try_connect(
+ 	struct wpa_driver_nl80211_data *drv,
+ 	struct wpa_driver_associate_params *params,
+@@ -7389,6 +7421,27 @@ static int wpa_driver_nl80211_try_connect(
+ 			password = params->passphrase;
+ 		pwd_len = os_strlen(password);
+ 		wpa_printf(MSG_DEBUG, "  * SAE password");
++
++		/*
++		 * Avium beyond1q: the BCM4375 FullMAC driver (firmware
++		 * 18.41.117) does not look at NL80211_ATTR_SAE_PASSWORD in
++		 * wl_cfg80211_connect. Its firmware only gets the SAE
++		 * passphrase through the Broadcom vendor command
++		 * OUI_BRCM / BRCM_VENDOR_SCMD_BCM_PSK (raw passphrase bytes,
++		 * no nested attributes), which sets wpa_auth=WPA3_AUTH_SAE_PSK
++		 * and WLC_SET_WSEC_PMK. Without this the firmware runs SAE with
++		 * no password and the AP rejects the authentication
++		 * (MACEVENT: WLC_E_AUTH, SAE, FAILURE, status 1 reason 30).
++		 */
++		ret = nl80211_vendor_cmd(bss, 0x001018 /* OUI_BRCM */,
++					 3 /* BRCM_VENDOR_SCMD_BCM_PSK */,
++					 (const u8 *) password, pwd_len,
++					 NESTED_ATTR_NOT_USED, NULL);
++		if (ret)
++			wpa_printf(MSG_DEBUG,
++				   "nl80211: BCM SAE passphrase vendor cmd failed: %d",
++				   ret);
++
+ 		if (nla_put(msg, NL80211_ATTR_SAE_PASSWORD, pwd_len, password))
+ 			goto fail;
+ 	}
+diff --git a/src/drivers/driver_nl80211_capa.c b/src/drivers/driver_nl80211_capa.c
+index 9ed04ec..929e42e 100644
+--- a/src/drivers/driver_nl80211_capa.c
++++ b/src/drivers/driver_nl80211_capa.c
+@@ -595,6 +595,16 @@ static void wiphy_info_ext_feature_flags(struct wiphy_info_data *info,
+ 			      NL80211_EXT_FEATURE_4WAY_HANDSHAKE_STA_1X))
+ 		capa->flags |= WPA_DRIVER_FLAGS_4WAY_HANDSHAKE_8021X;
+ 
++	/*
++	 * Avium beyond1q: keep SAE offload enabled (the BCM4375 driver has no
++	 * .auth cfg80211 op, so userspace SAE cannot work). The passphrase,
++	 * however, must be delivered with the Broadcom vendor command
++	 * OUI_BRCM/BRCM_VENDOR_SCMD_BCM_PSK (see
++	 * wpa_driver_nl80211_try_connect), because wl_cfg80211_connect does not
++	 * parse NL80211_ATTR_SAE_PASSWORD. Without it the firmware performs SAE
++	 * with no password and the AP rejects the handshake
++	 * (WLC_E_AUTH, SAE, FAILURE, reason 30).
++	 */
+ 	if (ext_feature_isset(ext_features, len,
+ 			      NL80211_EXT_FEATURE_SAE_OFFLOAD))
+ 		capa->flags2 |= WPA_DRIVER_FLAGS2_SAE_OFFLOAD_STA;
+diff --git a/src/drivers/driver_nl80211_event.c b/src/drivers/driver_nl80211_event.c
+index b5a15cf..526b873 100644
+--- a/src/drivers/driver_nl80211_event.c
++++ b/src/drivers/driver_nl80211_event.c
+@@ -20,6 +20,17 @@
+ #include "common/ieee802_11_common.h"
+ #include "driver_nl80211.h"
+ 
++/* Broadcom SAE key attributes (same layout as brcm_vendor.h's enum, which
++ * is only compiled in with CONFIG_BRCM_SAE). */
++#define BRCM_SAE_KEY_ATTR_PEER_MAC 0
++#define BRCM_SAE_KEY_ATTR_PMK 1
++#define BRCM_SAE_KEY_ATTR_PMKID 2
++
++#ifdef HOSTAPD
++#include "ap/hostapd.h"
++#include "ap/wpa_auth.h"
++#endif /* HOSTAPD */
++
+ static void
+ nl80211_control_port_frame_tx_status(struct i802_bss *bss,
+ 				     const u8 *frame, size_t len,
+@@ -3408,6 +3419,60 @@ static void brcm_nl80211_acs_select_ch(struct wpa_driver_nl80211_data *drv,
+ }
+ 
+ 
++#ifdef HOSTAPD
++static void nl80211_brcm_sae_key(struct wpa_driver_nl80211_data *drv,
++				 u8 *data, size_t len)
++{
++	struct nlattr *tb[BRCM_SAE_KEY_ATTR_PMKID + 1];
++	struct hostapd_data *hapd = drv->ctx;
++	const u8 *peer, *pmk;
++
++	if (!hapd || !hapd->wpa_auth)
++		return;
++	if (nla_parse(tb, BRCM_SAE_KEY_ATTR_PMKID,
++		      (struct nlattr *) data, len, NULL) ||
++	    !tb[BRCM_SAE_KEY_ATTR_PEER_MAC] ||
++	    !tb[BRCM_SAE_KEY_ATTR_PMK])
++		return;
++
++	peer = nla_data(tb[BRCM_SAE_KEY_ATTR_PEER_MAC]);
++	pmk = nla_data(tb[BRCM_SAE_KEY_ATTR_PMK]);
++	wpa_printf(MSG_DEBUG, "nl80211: BRCM SAE key for " MACSTR,
++		   MAC2STR(peer));
++	/* Ignore the firmware's PMKID: the client derives its own PMKID from
++	 * the PMK (HMAC(PMK, "PMK Name" || AP || STA)). The firmware value can
++	 * differ, which makes the client reject M3 with reason 17 (RSN IE
++	 * mismatch). Passing NULL lets hostapd compute the standard PMKID. */
++	wpa_auth_pmksa_add_sae(hapd->wpa_auth, peer, pmk,
++			       nla_len(tb[BRCM_SAE_KEY_ATTR_PMK]), NULL,
++			       WPA_KEY_MGMT_SAE, false);
++}
++#endif /* HOSTAPD */
++
++#ifndef HOSTAPD
++static void nl80211_brcm_sae_key_sta(struct wpa_driver_nl80211_data *drv,
++				     u8 *data, size_t len)
++{
++	struct nlattr *tb[BRCM_SAE_KEY_ATTR_PMKID + 1];
++	union wpa_event_data event;
++
++	if (nla_parse(tb, BRCM_SAE_KEY_ATTR_PMKID,
++		      (struct nlattr *) data, len, NULL) ||
++	    !tb[BRCM_SAE_KEY_ATTR_PEER_MAC] ||
++	    !tb[BRCM_SAE_KEY_ATTR_PMK])
++		return;
++
++	os_memset(&event, 0, sizeof(event));
++	event.sae_key.peer = nla_data(tb[BRCM_SAE_KEY_ATTR_PEER_MAC]);
++	event.sae_key.pmk = nla_data(tb[BRCM_SAE_KEY_ATTR_PMK]);
++	event.sae_key.pmk_len = nla_len(tb[BRCM_SAE_KEY_ATTR_PMK]);
++	wpa_printf(MSG_DEBUG, "nl80211: BRCM SAE key (STA) for " MACSTR,
++		   MAC2STR(event.sae_key.peer));
++	wpa_supplicant_event(drv->ctx, EVENT_SAE_KEY, &event);
++}
++#endif /* !HOSTAPD */
++
++
+ static void nl80211_vendor_event_brcm(struct wpa_driver_nl80211_data *drv,
+ 				      u32 subcmd, u8 *data, size_t len)
+ {
+@@ -3421,6 +3486,13 @@ static void nl80211_vendor_event_brcm(struct wpa_driver_nl80211_data *drv,
+ 	case BRCM_VENDOR_EVENT_ACS:
+ 		brcm_nl80211_acs_select_ch(drv, data, len);
+ 		break;
++	case BRCM_VENDOR_EVENT_SAE_KEY:
++#ifdef HOSTAPD
++		nl80211_brcm_sae_key(drv, data, len);
++#else
++		nl80211_brcm_sae_key_sta(drv, data, len);
++#endif /* HOSTAPD */
++		break;
+ 	default:
+ 		wpa_printf(MSG_DEBUG,
+ 			   "%s: Ignore unsupported BRCM vendor event %u",
 diff --git a/wpa_supplicant/Android.bp b/wpa_supplicant/Android.bp
-index a99502b4..61f54bd2 100644
+index 3725c0b..92dbb90 100644
 --- a/wpa_supplicant/Android.bp
 +++ b/wpa_supplicant/Android.bp
-@@ -1316,6 +1316,10 @@ wpa_supplicant_cc_binary {
+@@ -1312,6 +1312,10 @@ wpa_supplicant_cc_binary {
      relative_install_path: "hw",
      // vintf_fragments: wpa_supplicant only
      // vintf_fragments: ["aidl/android.hardware.wifi.supplicant.xml"],
@@ -36,7 +470,7 @@ index a99502b4..61f54bd2 100644
      required: [
          "android.hardware.wifi.supplicant.xml",
      ],
-@@ -1358,6 +1362,50 @@ wpa_supplicant_cc_binary {
+@@ -1354,6 +1358,50 @@ wpa_supplicant_cc_binary {
      vintf_fragment_modules: ["android.hardware.wifi.supplicant.xml"],
  }
  
@@ -87,7 +521,7 @@ index a99502b4..61f54bd2 100644
  wpa_supplicant_cc_binary {
      name: "wpa_supplicant_macsec",
      proprietary: true,
-@@ -1503,6 +1551,53 @@ cc_library_static {
+@@ -1499,6 +1547,53 @@ cc_library_static {
      ],
  }
  
@@ -142,7 +576,7 @@ index a99502b4..61f54bd2 100644
  // in an Android.mk file. The new approach will be to use the 'wpa_supplicant_conf_gen'
  // genrule below.
 diff --git a/wpa_supplicant/Android.mk b/wpa_supplicant/Android.mk
-index 2def875b..9be306be 100644
+index 2def875..9be306b 100644
 --- a/wpa_supplicant/Android.mk
 +++ b/wpa_supplicant/Android.mk
 @@ -1969,6 +1969,11 @@ include $(CLEAR_VARS)
@@ -178,7 +612,7 @@ index 2def875b..9be306be 100644
  LOCAL_CPPFLAGS := $(L_CPPFLAGS)
  LOCAL_CFLAGS := $(L_CFLAGS)
 diff --git a/wpa_supplicant/aidl/vendor/certificate_utils.cpp b/wpa_supplicant/aidl/vendor/certificate_utils.cpp
-index 8750cead..3bfc9ba5 100644
+index 8750cea..3bfc9ba 100644
 --- a/wpa_supplicant/aidl/vendor/certificate_utils.cpp
 +++ b/wpa_supplicant/aidl/vendor/certificate_utils.cpp
 @@ -10,8 +10,14 @@
@@ -236,7 +670,7 @@ index 8750cead..3bfc9ba5 100644
  std::optional<std::vector<uint8_t>> getNonStandardCert(const std::string& alias,
  		const std::shared_ptr<INonStandardCertCallback> &non_standard_callback) {
 diff --git a/wpa_supplicant/aidl/vendor/certificate_utils.h b/wpa_supplicant/aidl/vendor/certificate_utils.h
-index adbafc8a..d670c69c 100644
+index adbafc8..d670c69 100644
 --- a/wpa_supplicant/aidl/vendor/certificate_utils.h
 +++ b/wpa_supplicant/aidl/vendor/certificate_utils.h
 @@ -9,8 +9,13 @@
@@ -254,7 +688,7 @@ index adbafc8a..d670c69c 100644
  #include <android/binder_manager.h>
  #include <openssl/base.h>
 diff --git a/wpa_supplicant/aidl/vendor/supplicant.cpp b/wpa_supplicant/aidl/vendor/supplicant.cpp
-index c9da3e69..31889904 100644
+index c9da3e6..3188990 100644
 --- a/wpa_supplicant/aidl/vendor/supplicant.cpp
 +++ b/wpa_supplicant/aidl/vendor/supplicant.cpp
 @@ -24,13 +24,31 @@ namespace {
@@ -289,3 +723,105 @@ index c9da3e69..31889904 100644
  constexpr char kP2pIfaceConfOverlayPath[] =
      "/etc/wifi/p2p_supplicant_overlay.conf";
  
+diff --git a/wpa_supplicant/events.c b/wpa_supplicant/events.c
+index 69ced8d..8136748 100644
+--- a/wpa_supplicant/events.c
++++ b/wpa_supplicant/events.c
+@@ -7253,6 +7253,12 @@ void wpa_supplicant_event(void *ctx, enum wpa_event_type event,
+ 		wpas_pasn_auth_trigger(wpa_s, &data->pasn_auth);
+ 		break;
+ #endif /* CONFIG_PASN */
++	case EVENT_SAE_KEY:
++#ifdef CONFIG_SAE
++		wpas_sae_offload_pmk(wpa_s, data->sae_key.peer,
++				     data->sae_key.pmk, data->sae_key.pmk_len);
++#endif /* CONFIG_SAE */
++		break;
+ 	case EVENT_PORT_AUTHORIZED:
+ #ifdef CONFIG_AP
+ 		if (wpa_s->ap_iface && wpa_s->ap_iface->bss[0]) {
+diff --git a/wpa_supplicant/sme.c b/wpa_supplicant/sme.c
+index cce73f2..aea6cf4 100644
+--- a/wpa_supplicant/sme.c
++++ b/wpa_supplicant/sme.c
+@@ -637,6 +637,16 @@ static void sme_send_authentication(struct wpa_supplicant *wpa_s,
+ 		wpa_s->reassoc_same_bss;
+ 	wpa_s->current_bss = bss;
+ 
++#ifdef CONFIG_SAE
++	if ((wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_SAE_OFFLOAD_STA) &&
++	    wpa_key_mgmt_sae(ssid->key_mgmt)) {
++		wpa_printf(MSG_DEBUG,
++			   "SME: SAE offload - associate without local SAE");
++		sme_associate(wpa_s, ssid->mode, bss->bssid, WLAN_AUTH_SAE);
++		return;
++	}
++#endif /* CONFIG_SAE */
++
+ 	wpa_s->reassociate = 0;
+ 
+ 	params.freq = bss->freq;
+@@ -1962,6 +1972,30 @@ static int sme_sae_set_pmk(struct wpa_supplicant *wpa_s, const u8 *bssid)
+ }
+ 
+ 
++void wpas_sae_offload_pmk(struct wpa_supplicant *wpa_s, const u8 *bssid,
++			  const u8 *pmk, size_t pmk_len)
++{
++	u8 pmkid[PMKID_LEN];
++
++	if (!wpa_s->wpa || !bssid || !pmk || pmk_len > SAE_PMK_LEN_MAX)
++		return;
++
++	/* The device performed the SAE exchange. Use the PMK it derived and
++	 * compute the standard PMKID locally (the firmware value can differ),
++	 * then hand both to the 4-way handshake state machine. */
++	os_memcpy(wpa_s->sme.sae.pmk, pmk, pmk_len);
++	wpa_s->sme.sae.pmk_len = pmk_len;
++	rsn_pmkid(pmk, pmk_len, bssid, wpa_s->own_addr, pmkid,
++		  WPA_KEY_MGMT_SAE);
++	os_memcpy(wpa_s->sme.sae.pmkid, pmkid, PMKID_LEN);
++	wpa_s->sme.sae.state = SAE_ACCEPTED;
++	sae_clear_temp_data(&wpa_s->sme.sae);
++	wpa_sm_set_pmk(wpa_s->wpa, pmk, pmk_len, pmkid, bssid);
++	wpa_printf(MSG_DEBUG, "SME: SAE offload PMK injected for " MACSTR,
++		   MAC2STR(bssid));
++}
++
++
+ void sme_external_auth_mgmt_rx(struct wpa_supplicant *wpa_s,
+ 			       const u8 *auth_frame, size_t len)
+ {
+@@ -2729,6 +2763,19 @@ mscs_fail:
+ 		}
+ 	}
+ 
++#ifdef CONFIG_SAE
++	if ((wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_SAE_OFFLOAD_STA) &&
++	    wpa_key_mgmt_sae(ssid->key_mgmt)) {
++		params.auth_alg = WPA_AUTH_ALG_SAE;
++		if (ssid->sae_password) {
++			params.sae_password = ssid->sae_password;
++			params.sae_password_id = ssid->sae_password_id;
++		} else if (ssid->passphrase) {
++			params.passphrase = ssid->passphrase;
++		}
++	}
++#endif /* CONFIG_SAE */
++
+ 	if (wpa_drv_associate(wpa_s, &params) < 0) {
+ 		unsigned int n_failed_links = 0;
+ 		int i;
+diff --git a/wpa_supplicant/sme.h b/wpa_supplicant/sme.h
+index f8fd06b..b99a34b 100644
+--- a/wpa_supplicant/sme.h
++++ b/wpa_supplicant/sme.h
+@@ -15,6 +15,8 @@ void sme_authenticate(struct wpa_supplicant *wpa_s,
+ 		      struct wpa_bss *bss, struct wpa_ssid *ssid);
+ void sme_associate(struct wpa_supplicant *wpa_s, enum wpas_mode mode,
+ 		   const u8 *bssid, u16 auth_type);
++void wpas_sae_offload_pmk(struct wpa_supplicant *wpa_s, const u8 *bssid,
++			  const u8 *pmk, size_t pmk_len);
+ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data);
+ int sme_update_ft_ies(struct wpa_supplicant *wpa_s, const u8 *md,
+ 		      const u8 *ies, size_t ies_len);

@@ -1,0 +1,62 @@
+diff --git a/libc/bionic/spawn.cpp b/libc/bionic/spawn.cpp
+index f1b8eb0..8aca310 100644
+--- a/libc/bionic/spawn.cpp
++++ b/libc/bionic/spawn.cpp
+@@ -38,6 +38,8 @@
+ #include <sys/syscall.h>
+ #include <unistd.h>
+ 
++#include <dirent.h>
++
+ #include <android/fdsan.h>
+ 
+ #include "private/ScopedSignalBlocker.h"
+@@ -114,6 +116,29 @@ struct __posix_spawnattr {
+   } sigmask, sigdefault;
+ };
+ 
++// Avium beyond1q: fallback for kernels that lack close_range(2) (Linux < 5.9;
++// CLOSE_RANGE_CLOEXEC itself needs >= 5.11). This device boots a 4.14 kernel,
++// where the syscall returns ENOSYS. Runs inside the vfork child, so it must not
++// allocate memory.
++static void SetCloexecOnAllFdsExceptStdio() {
++  int dir_fd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++  if (dir_fd == -1) _exit(127);
++
++  char buf[512];
++  ssize_t nread;
++  while ((nread = syscall(SYS_getdents64, dir_fd, buf, sizeof(buf))) > 0) {
++    for (ssize_t offset = 0; offset < nread;) {
++      const struct dirent64* entry = reinterpret_cast<const struct dirent64*>(buf + offset);
++      offset += entry->d_reclen;
++      int fd = atoi(entry->d_name);
++      if (fd <= STDERR_FILENO || fd == dir_fd) continue;
++      int fd_flags = fcntl(fd, F_GETFD);
++      if (fd_flags != -1) fcntl(fd, F_SETFD, fd_flags | FD_CLOEXEC);
++    }
++  }
++  close(dir_fd);
++}
++
+ static void ApplyAttrs(short flags, const posix_spawnattr_t* attr) {
+   // POSIX: "If POSIX_SPAWN_SETSIGDEF is set ... signals in sigdefault ...
+   // shall be set to their default actions in the child process."
+@@ -154,7 +179,17 @@ static void ApplyAttrs(short flags, const posix_spawnattr_t* attr) {
+ 
+   if ((flags & POSIX_SPAWN_CLOEXEC_DEFAULT) != 0) {
+     // mark all open fds except stdin/out/err as close-on-exec
+-    if (close_range(3, ~0U, CLOSE_RANGE_CLOEXEC)) _exit(127);
++    //
++    // Avium beyond1q: close_range(2) only exists on Linux >= 5.9 (and
++    // CLOSE_RANGE_CLOEXEC on >= 5.11). On this device's 4.14 kernel the syscall
++    // returns ENOSYS and the previous code did _exit(127) *before* execve, so
++    // every POSIX_SPAWN_CLOEXEC_DEFAULT spawn silently died in the child (netd
++    // -> dnsmasq: "Broken pipe" -> tetherDnsSet EIO(121) -> IpServer aborts the
++    // tether -> Wi-Fi hotspot switched itself off right after AP-ENABLED).
++    // Fall back to the pre-close_range /proc/self/fd walk.
++    if (close_range(3, ~0U, CLOSE_RANGE_CLOEXEC) != 0) {
++      SetCloexecOnAllFdsExceptStdio();
++    }
+   }
+ }
+ 

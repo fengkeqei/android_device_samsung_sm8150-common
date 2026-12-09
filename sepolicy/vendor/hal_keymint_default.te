@@ -1,4 +1,4 @@
-# Avium beyond1q (v132ac): the software KeyMint reference here is patched
+# Uwu beyond1q (v132ac): the software KeyMint reference here is patched
 # (hardware/interfaces/security/keymint/aidl/default/service.cpp) to register
 # on the SYSTEM servicemanager, because A16 bp4a keystore2 resolves
 # IKeyMintDevice/ISecureClock/ISharedSecret/IRemotelyProvisionedComponent

@@ -1,0 +1,23 @@
+# 2026-11-27: disabled. keystore2's TEE device comes from its own km_compat
+# wrapper around the HIDL keymaster@4.0 service (stock Samsung TEE), not from
+# this AIDL service.
+#
+# The Linux-side rule: if the device manifest declares
+# android.hardware.security.keymint.IKeyMintDevice/default, keystore2 insists on
+# that AIDL service ("Trying to construct mandatory security level TEE") and
+# panics if it is missing. Removing the declaration makes it take the
+# km_compat path instead:
+#     Add emulation wrapper around Keymaster device for security level:
+#     TRUSTED_ENVIRONMENT
+#     Successfully registered Keystore 2.0 service.
+# A TEE key then reports Hardware characteristics:
+#     keystore_cli_v2 generate --name=ztest --seclevel=tee
+#     keystore_cli_v2 get-chars --name=ztest   -> "Hardware:" section
+#
+# This service stays installed but disabled: it is the AOSP *software* KeyMint
+# and must not become the mandatory TEE device again.
+service android.hardware.security.keymint-service /vendor/bin/hw/android.hardware.security.keymint-service
+    class early_hal
+    user system
+    group system
+    disabled

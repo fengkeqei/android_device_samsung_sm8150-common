@@ -1,4 +1,4 @@
-# Avium beyond1q: NXP NFC HAL (hal_nfc_default) registers the vendor
+# Uwu beyond1q: NXP NFC HAL (hal_nfc_default) registers the vendor
 # INxpNfc HIDL interface. Nothing declares that hwservice, so it lands on
 # default_android_hwservice and the registration is denied:
 #   avc: denied { add } interface=vendor.nxp.nxpnfc::INxpNfc

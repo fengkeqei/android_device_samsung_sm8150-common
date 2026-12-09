@@ -47,10 +47,10 @@ index 77bd83f..9c0d00b 100644
 +    # Avium v132am: superseded by system-partition batteryless IHealth/default.
 +    disabled
 diff --git a/light/Android.bp b/light/Android.bp
-index 82efed2..7f59ae0 100644
+index 82efed2..3df6dcf 100644
 --- a/light/Android.bp
 +++ b/light/Android.bp
-@@ -35,3 +35,39 @@ cc_binary {
+@@ -35,3 +35,40 @@ cc_binary {
          "android.hardware.light-V2-ndk",
      ],
  }
@@ -61,10 +61,11 @@ index 82efed2..7f59ae0 100644
 +// LightsService$VintfHalCache.get). The vendor variant registers on vndSM where
 +// no bridge exists in this bp4a. sysfs paths are identical for both partitions.
 +cc_binary {
-+    name: "android.hardware.light-service.lineage.avium",
++    name: "android.hardware.light-service.system",
++    stem: "android.hardware.light-service",
 +    defaults: ["hidl_defaults"],
 +    relative_install_path: "hw",
-+    init_rc: ["android.hardware.light-service.lineage.avium.rc"],
++    init_rc: ["android.hardware.light-service.rc"],
 +    cflags: select(soong_config_variable("lineagelight", "scan_for_backlight_devices"), {
 +        true: ["-DSCAN_FOR_BACKLIGHT_DEVICES"],
 +        default: [],
@@ -90,17 +91,6 @@ index 82efed2..7f59ae0 100644
 +        "android.hardware.light-V2-ndk",
 +    ],
 +}
-diff --git a/light/android.hardware.light-service.lineage.avium.rc b/light/android.hardware.light-service.lineage.avium.rc
-new file mode 100644
-index 0000000..a492e7a
---- /dev/null
-+++ b/light/android.hardware.light-service.lineage.avium.rc
-@@ -0,0 +1,5 @@
-+service avium.light-default /system/bin/hw/android.hardware.light-service.lineage.avium
-+    class hal
-+    user system
-+    group system
-+    shutdown critical
 diff --git a/light/android.hardware.light-service.lineage.rc b/light/android.hardware.light-service.lineage.rc
 index bc0814b..788d859 100644
 --- a/light/android.hardware.light-service.lineage.rc
@@ -111,3 +101,14 @@ index bc0814b..788d859 100644
      shutdown critical
 +    # Avium v132al: superseded by avium.light-default (system partition, system SM).
 +    disabled
+diff --git a/light/android.hardware.light-service.rc b/light/android.hardware.light-service.rc
+new file mode 100644
+index 0000000..df61147
+--- /dev/null
++++ b/light/android.hardware.light-service.rc
+@@ -0,0 +1,5 @@
++service android.hardware.light-service /system/bin/hw/android.hardware.light-service
++    class hal
++    user system
++    group system
++    shutdown critical

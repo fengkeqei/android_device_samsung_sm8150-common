@@ -1,0 +1,36 @@
+# Samsung/Broadcom wpa_supplicant (stock blob) on the A16 base.
+#
+# The blob supplies ISupplicant 1.0-1.3 and Samsung's ISehSupplicant 3.0/3.1.
+# The interface lines make init start it lazily when the framework's HIDL
+# client asks for ISupplicant (createStaIfaceHalMockable -> getService).
+#
+# The blob was linked against OpenSSL's sk_dup, which BoringSSL does not
+# export; libskdup_shim.so reimplements it on top of the exported sk_* API and
+# is injected through the per-service setenv below. The binary itself keeps a
+# hal_wifi_supplicant_default_exec label (file_contexts), so init performs the
+# normal HAL transition and no same-domain exec is needed.
+#
+# The service is deliberately not named "wpa_supplicant": the framework never
+# uses ctl.start for a HIDL 1.1+ service (it lazy-starts through the interface
+# mapping below), and the legacy AIDL twin still ships an rc that claims that
+# name. Keeping a distinct name avoids the duplicate-service race.
+service wpa_supplicant_hidl /vendor/bin/hw/wpa_supplicant_samsung \
+    -O/data/vendor/wifi/wpa/sockets -dd \
+    -puse_p2p_group_interface=1 \
+    -g@android:wpa_wlan0
+    #   we will start as root and wpa_supplicant will switch to user wifi
+    #   after setting up the capabilities required for WEXT
+    #   user wifi
+    #   group wifi inet keystore
+    setenv LD_PRELOAD /vendor/lib64/libskdup_shim.so
+    interface android.hardware.wifi.supplicant@1.0::ISupplicant default
+    interface android.hardware.wifi.supplicant@1.1::ISupplicant default
+    interface android.hardware.wifi.supplicant@1.2::ISupplicant default
+    interface android.hardware.wifi.supplicant@1.3::ISupplicant default
+    # SEC_PRODUCT_FEATURE_WLAN_SUPPLICANT_HAL
+    interface vendor.samsung.hardware.wifi.supplicant@3.0::ISehSupplicant default
+    interface vendor.samsung.hardware.wifi.supplicant@3.1::ISehSupplicant default
+    class main
+    socket wpa_wlan0 dgram 660 wifi wifi
+    disabled
+    oneshot

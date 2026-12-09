@@ -1,11 +1,12 @@
 <manifest version="1.0" type="framework">
-    <hal format="hidl">
-        <name>vendor.lineage.trust</name>
-        <transport>hwbinder</transport>
-        <version>1.0</version>
-        <interface>
-            <name>IUsbRestrict</name>
-            <instance>default</instance>
-        </interface>
-    </hal>
+    <!--
+      De-lineage: the vendor.lineage.trust@1.0::IUsbRestrict HAL was declared
+      here but no implementation exists in this tree (no hidl/trust module, and
+      hardware/samsung's trust HAL is not built on AOSP). Declaring a HAL with no
+      provider makes clients block forever on getService(), which is exactly the
+      class of failure that previously hung SurfaceFlinger on this device.
+
+      Kept as a valid (empty) framework manifest instead of deleting the file so
+      any future PRODUCT_COPY_FILES reference stays intact.
+    -->
 </manifest>

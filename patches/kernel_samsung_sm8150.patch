@@ -1,35 +1,530 @@
+diff --git a/.scmversion b/.scmversion
+new file mode 100644
+index 000000000..e69de29bb
 diff --git a/arch/arm64/configs/beyond1qlte_usa_single_defconfig b/arch/arm64/configs/beyond1qlte_usa_single_defconfig
-index 7d7dad53c..5b5dab55b 100755
+index 5b5dab55b..d2c8dc976 100755
 --- a/arch/arm64/configs/beyond1qlte_usa_single_defconfig
 +++ b/arch/arm64/configs/beyond1qlte_usa_single_defconfig
-@@ -2651,7 +2651,10 @@ CONFIG_SPMI_MSM_PMIC_ARB_DEBUG=y
- CONFIG_SLIMBUS=y
- # CONFIG_SLIMBUS_MSM_CTRL is not set
- CONFIG_SLIMBUS_MSM_NGD=y
--CONFIG_SLIMBUS_DEBUG=y
-+# v132b: the servloc (audio_pdr_adsp) failure path panic()s under this
-+# debug flag when the ADSP is down; with firmware_mnt now populated this
-+# should not fire, but a debug panic is never the right default.
-+# CONFIG_SLIMBUS_DEBUG is not set
- # CONFIG_HSI is not set
- # CONFIG_PPS is not set
+@@ -48,7 +48,7 @@ CONFIG_THREAD_INFO_IN_TASK=y
+ CONFIG_INIT_ENV_ARG_LIMIT=32
+ CONFIG_CROSS_COMPILE=""
+ # CONFIG_COMPILE_TEST is not set
+-CONFIG_LOCALVERSION=""
++CONFIG_LOCALVERSION="-beyond1qlte-Fengkewei"
+ # CONFIG_LOCALVERSION_AUTO is not set
+ CONFIG_DEFAULT_HOSTNAME="(none)"
+ CONFIG_SWAP=y
+@@ -6173,6 +6173,7 @@ CONFIG_F2FS_SEC_BLOCK_OPERATIONS_DEBUG=y
+ # CONFIG_F2FS_FS_COMPRESSION is not set
+ # CONFIG_FS_DAX is not set
+ CONFIG_FS_POSIX_ACL=y
++CONFIG_EXPORTFS=y
+ # CONFIG_EXPORTFS_BLOCK_OPS is not set
+ CONFIG_FILE_LOCKING=y
+ CONFIG_MANDATORY_FILE_LOCKING=y
+@@ -6198,7 +6199,9 @@ CONFIG_QUOTACTL=y
+ CONFIG_FUSE_FS=y
+ # CONFIG_CUSE is not set
+ CONFIG_FUSE_SUPPORT_STLOG=y
+-# CONFIG_OVERLAY_FS is not set
++CONFIG_OVERLAY_FS=y
++# CONFIG_OVERLAY_FS_REDIRECT_DIR is not set
++# CONFIG_OVERLAY_FS_INDEX is not set
+ CONFIG_INCREMENTAL_FS=y
  
-diff --git a/drivers/platform/msm/ipa/ipa_v3/ipa.c b/drivers/platform/msm/ipa/ipa_v3/ipa.c
-index f2b42ad32..2e5fb6757 100755
---- a/drivers/platform/msm/ipa/ipa_v3/ipa.c
-+++ b/drivers/platform/msm/ipa/ipa_v3/ipa.c
-@@ -6650,7 +6650,13 @@ static void ipa3_load_ipa_fw(struct work_struct *work)
- 	if (result) {
- 		IPAERR("IPA FW loading process has failed result=%d\n",
- 			result);
--		ipa_assert();
-+		/* v132: WARN instead of ipa_assert(). PIL-TZ rejects
-+		 * ipa_fws.mdt with rc:-22 (Turing init-image SCM call) on the
-+		 * 4.14.357-openela base, and the assert turned that into a
-+		 * kernel BUG -> sec_debug reboot loop. IPA hardware is unused
-+		 * on this board (Broadcom dhd has no IPA offload dependency),
-+		 * so a failed firmware load is non-fatal here. */
-+		WARN_ON(1);
- 		return;
+ #
+@@ -6650,6 +6653,10 @@ CONFIG_SECURITY_SELINUX=y
+ # CONFIG_SECURITY_SELINUX_BOOTPARAM is not set
+ # CONFIG_SECURITY_SELINUX_DISABLE is not set
+ CONFIG_SECURITY_SELINUX_DEVELOP=y
++# beyond1q: enforce SELinux at boot. Keep DEVELOP so setenforce still works
++# for debugging, but do not force the kernel permissive.
++# CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE is not set
++# CONFIG_SECURITY_SELINUX_ALWAYS_PERMISSIVE is not set
+ CONFIG_SECURITY_SELINUX_AVC_STATS=y
+ CONFIG_SECURITY_SELINUX_CHECKREQPROT_VALUE=0
+ CONFIG_SECURITY_SELINUX_SIDTAB_HASH_BITS=9
+diff --git a/drivers/net/wireless/broadcom/bcmdhd_101_16/Makefile b/drivers/net/wireless/broadcom/bcmdhd_101_16/Makefile
+index 0a7037596..2a6abb94c 100755
+--- a/drivers/net/wireless/broadcom/bcmdhd_101_16/Makefile
++++ b/drivers/net/wireless/broadcom/bcmdhd_101_16/Makefile
+@@ -493,6 +493,14 @@ ifneq ($(filter y m,$(CONFIG_BCM4389)),)
+ # Customer ocl disabe
+   DHDCFLAGS += -DCUSTOM_SET_OCLOFF
+ # SAE..if kernel < 4.17 ..back port support required
++# Avium: BCM4375 firmware only implements Broadcom's SAE offload path
++# (WL_SAE): the hostapd/supplicant SAE password is pushed down with
++# OUI_BRCM/BRCM_VENDOR_SCMD_BCM_PSK and the firmware returns the derived
++# PMK/PMKID through WLC_E_AUTH_IND. AOSP hostapd/supplicant do not consume
++# that event on their own, so they are patched (hostapd: PMKSA injection,
++# supplicant: vendor password) instead of switching to WL_CLIENT_SAE,
++# whose external-SAE AUTH TX is rejected by this firmware (WLC_E_AUTH
++# status 1 reason 1).
+ ifneq ($(CONFIG_CFG80211_SAE_BKPORT),)
+   DHDCFLAGS += -DWL_SAE
+ endif
+diff --git a/drivers/net/wireless/broadcom/bcmdhd_101_16/wl_cfg80211.c b/drivers/net/wireless/broadcom/bcmdhd_101_16/wl_cfg80211.c
+index 349cdeb18..fd4214412 100755
+--- a/drivers/net/wireless/broadcom/bcmdhd_101_16/wl_cfg80211.c
++++ b/drivers/net/wireless/broadcom/bcmdhd_101_16/wl_cfg80211.c
+@@ -1014,7 +1014,15 @@ static struct ieee80211_channel __wl_6ghz_channels[] = {
+ #endif /* CFG80211_6G_SUPPORT */
+ 
+ #ifdef WL_CAP_HE
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0))
++/* beyond1q: this 4.14 Samsung/Qualcomm tree already backports the whole
++ * 802.11ax cfg80211 side (include/net/cfg80211.h: ieee80211_sband_iftype_data /
++ * ieee80211_sta_he_cap, net/wireless/nl80211.c: NL80211_ATTR_HE_CAPABILITY and
++ * NL80211_BAND_ATTR_IFTYPE_DATA), so advertise HE capabilities here instead of
++ * gating on the upstream 4.19 version number.  Without this the wiphy has no
++ * HE caps for NL80211_IFTYPE_AP, hostapd sees he_supported=0 and SoftAP comes
++ * up as 11ac even when ieee80211ax=1.
++ */
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0))
+ static struct ieee80211_sband_iftype_data __wl_he_cap = {
+ 	.types_mask = BIT(NL80211_IFTYPE_STATION) | BIT(NL80211_IFTYPE_AP),
+ 	.he_cap = {
+@@ -1070,7 +1078,7 @@ static struct ieee80211_sband_iftype_data __wl_he_cap = {
+ 			}
  	}
- 	pr_info("IPA FW loaded successfully\n");
+ };
+-#endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0) */
++#endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0) */
+ #endif /* WL_CAP_HE */
+ 
+ static struct ieee80211_supported_band __wl_band_2ghz = {
+@@ -1080,10 +1088,10 @@ static struct ieee80211_supported_band __wl_band_2ghz = {
+ 	.bitrates = wl_g_rates,
+ 	.n_bitrates = wl_g_rates_size,
+ #ifdef WL_CAP_HE
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0))
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0))
+ 	.iftype_data = &__wl_he_cap,
+ 	.n_iftype_data = 1
+-#endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0) */
++#endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0) */
+ #endif /* WL_CAP_HE */
+ };
+ 
+@@ -1094,10 +1102,10 @@ static struct ieee80211_supported_band __wl_band_5ghz_a = {
+ 	.bitrates = wl_a_rates,
+ 	.n_bitrates = wl_a_rates_size,
+ #ifdef WL_CAP_HE
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0))
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0))
+ 	.iftype_data = &__wl_he_cap,
+ 	.n_iftype_data = 1
+-#endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0) */
++#endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0) */
+ #endif /* WL_CAP_HE */
+ };
+ 
+@@ -1109,10 +1117,10 @@ static struct ieee80211_supported_band __wl_band_6ghz = {
+ 	.bitrates = wl_a_rates,
+ 	.n_bitrates = wl_a_rates_size,
+ #ifdef WL_CAP_HE
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0))
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0))
+ 	.iftype_data = &__wl_he_cap,
+ 	.n_iftype_data = 1
+-#endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0) */
++#endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0) */
+ #endif /* WL_CAP_HE */
+ };
+ #endif /* CFG80211_6G_SUPPORT */
+@@ -10155,6 +10163,13 @@ static s32 wl_setup_wiphy(struct wireless_dev *wdev, struct device *sdiofunc_dev
+ #if defined(WL_SAE) || defined(WL_CLIENT_SAE)
+ 		wdev->wiphy->features |= NL80211_FEATURE_SAE;
+ #endif /* WL_SAE || WL_CLIENT_SAE */
++#ifdef WL_SAE
++	/* Avium: BCM4375 only implements SAE in firmware (WL_SAE offload).
++	 * Advertise SAE offload so wpa_supplicant passes the SAE password down
++	 * (and sends the Broadcom BCM_PSK vendor command) instead of trying
++	 * to run the SAE exchange in userspace, which this firmware rejects. */
++	wiphy_ext_feature_set(wdev->wiphy, NL80211_EXT_FEATURE_SAE_OFFLOAD);
++#endif /* WL_SAE */
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 13, 0)) && defined(BCMSUP_4WAY_HANDSHAKE)
+ 	if (FW_SUPPORTED(dhd, idsup)) {
+ 		wiphy_ext_feature_set(wdev->wiphy, NL80211_EXT_FEATURE_4WAY_HANDSHAKE_STA_PSK);
+diff --git a/drivers/net/wireless/broadcom/bcmdhd_101_16/wl_cfgvendor.c b/drivers/net/wireless/broadcom/bcmdhd_101_16/wl_cfgvendor.c
+index 0c985430e..58f1adbd9 100755
+--- a/drivers/net/wireless/broadcom/bcmdhd_101_16/wl_cfgvendor.c
++++ b/drivers/net/wireless/broadcom/bcmdhd_101_16/wl_cfgvendor.c
+@@ -3130,11 +3130,13 @@ wl_cfgvendor_set_sae_password(struct wiphy *wiphy,
+ 		err = BCME_BADLEN;
+ 		goto done;
+ 	}
+-	/* Set AUTH to SAE */
++	/* Set AUTH to SAE. The AP start path has already set wpa_auth for an
++	 * SAE BSS; re-setting it while the BSS is up can return BCME_ERROR.
++	 * The firmware still needs the PMK below, so keep going. */
+ 	err = wldev_iovar_setint_bsscfg(net, "wpa_auth", WPA3_AUTH_SAE_PSK, bssidx);
+ 	if (unlikely(err)) {
+-		WL_ERR(("could not set wpa_auth (0x%x)\n", err));
+-		goto done;
++		WL_ERR(("could not set wpa_auth (0x%x), continuing with PMK\n", err));
++		err = BCME_OK;
+ 	}
+ 	pmk.key_len = htod16(len);
+ 	bcopy((const u8*)data, pmk.key, len);
+diff --git a/security/selinux/Kconfig b/security/selinux/Kconfig
+index 8297e48a2..0405565dd 100755
+--- a/security/selinux/Kconfig
++++ b/security/selinux/Kconfig
+@@ -71,6 +71,20 @@ config SECURITY_SELINUX_DEVELOP
+ 	  can interactively toggle the kernel between enforcing mode and
+ 	  permissive mode (if permitted by the policy) via /selinux/enforce.
+ 
++config SECURITY_SELINUX_ALWAYS_ENFORCE
++	bool "NSA SELinux Always Enforcing"
++	depends on SECURITY_SELINUX_DEVELOP
++	default n
++	help
++	  This option will prevent anything from setting SELinux to permissive.
++
++config SECURITY_SELINUX_ALWAYS_PERMISSIVE
++	bool "NSA SELinux Always Permissive"
++	depends on SECURITY_SELINUX_DEVELOP
++	default n
++	help
++	  This option will prevent anything from setting SELinux to enforcing.
++
+ config SECURITY_SELINUX_AVC_STATS
+ 	bool "NSA SELinux AVC Statistics"
+ 	depends on SECURITY_SELINUX
+diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
+index ef8510033..2025eb6a9 100755
+--- a/security/selinux/hooks.c
++++ b/security/selinux/hooks.c
+@@ -205,7 +205,7 @@ static DEFINE_MUTEX(selinux_sdcardfs_lock);
+ #ifdef CONFIG_SECURITY_SELINUX_DEVELOP
+ // [ SEC_SELINUX_PORTING_COMMON
+ int selinux_enforcing;
+-#if defined(CONFIG_ALWAYS_ENFORCE)
++#if defined(CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE)
+ // CONFIG_RKP_KDP
+ int selinux_enforcing_boot __kdp_ro;
+ #else
+@@ -218,9 +218,12 @@ static int __init enforcing_setup(char *str)
+ 	unsigned long enforcing;
+ 	if (!kstrtoul(str, 0, &enforcing)) {
+ // [ SEC_SELINUX_PORTING_COMMON
+-#ifdef CONFIG_ALWAYS_ENFORCE
++#ifdef CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE
+ 		selinux_enforcing_boot = 1;
+ 		selinux_enforcing = 1;
++#elif defined(CONFIG_SECURITY_SELINUX_ALWAYS_PERMISSIVE)
++		selinux_enforcing_boot = 0;
++		selinux_enforcing = 0;
+ #else
+ 		selinux_enforcing_boot = enforcing ? 1 : 0;
+ 		selinux_enforcing = enforcing ? 1 : 0;
+@@ -244,7 +247,7 @@ static int __init selinux_enabled_setup(char *str)
+ 	unsigned long enabled;
+ 	if (!kstrtoul(str, 0, &enabled))
+ // [ SEC_SELINUX_PORTING_COMMON
+-#ifdef CONFIG_ALWAYS_ENFORCE
++#ifdef CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE
+ 		selinux_enabled = 1;
+ #else
+ 		selinux_enabled = enabled ? 1 : 0;
+@@ -631,6 +634,19 @@ static int selinux_is_genfs_special_handling(struct super_block *sb)
+ 		!strcmp(sb->s_type->name, "debugfs") ||
+ 		!strcmp(sb->s_type->name, "tracefs") ||
+ 		!strcmp(sb->s_type->name, "rootfs") ||
++		/* beyond1q / Android 12+: bpffs needs in-core setxattr labeling.
++		 * The platform policy labels subdirectories per path
++		 * (genfscon bpf /net_shared u:object_r:fs_bpf_net_shared:s0,
++		 * /net_private, /loader, /tethering, ...). Without entering the
++		 * special-handling path every inode on bpffs keeps the mount-root
++		 * label u:object_r:fs_bpf:s0, and system_server aborts while
++		 * loading the connectivity JNI library:
++		 *   jniClatCoordinator: context of '/sys/fs/bpf/net_shared' is
++		 *   'u:object_r:fs_bpf:s0' != 'u:object_r:fs_bpf_net_shared:s0'
++		 *   -> libservice-connectivity.so JNI_OnLoad -> abort()
++		 * which sets off a zygote/system_server crash loop.
++		 */
++		!strcmp(sb->s_type->name, "bpf") ||
+ 		(selinux_policycap_cgroupseclabel() &&
+ 		 (!strcmp(sb->s_type->name, "cgroup") ||
+ 		  !strcmp(sb->s_type->name, "cgroup2")));
+@@ -993,8 +1009,16 @@ static int selinux_set_mnt_opts(struct super_block *sb,
+ 	if (strcmp(sb->s_type->name, "proc") == 0)
+ 		sbsec->flags |= SE_SBPROC | SE_SBGENFS;
+ 
++	/* beyond1q: bpffs labels its subdirectories per path in the platform
++	 * policy (genfscon bpf /net_shared u:object_r:fs_bpf_net_shared:s0,
++	 * /net_private, /loader, /tethering, ...). Without SE_SBGENFS the genfs
++	 * path table is never consulted and every inode inherits the mount-root
++	 * label u:object_r:fs_bpf:s0, which makes system_server abort while
++	 * loading the connectivity JNI library (ClatCoordinator verifies the
++	 * label of /sys/fs/bpf/net_shared/...). */
+ 	if (!strcmp(sb->s_type->name, "debugfs") ||
+ 	    !strcmp(sb->s_type->name, "tracefs") ||
++	    !strcmp(sb->s_type->name, "bpf") ||
+ 	    !strcmp(sb->s_type->name, "sysfs") ||
+ // [ SEC_SELINUX_PORTING_COMMON
+ 		!strcmp(sb->s_type->name, "configfs") ||
+@@ -1002,8 +1026,7 @@ static int selinux_set_mnt_opts(struct super_block *sb,
+ 	    !strcmp(sb->s_type->name, "pstore") ||
+ 	    !strcmp(sb->s_type->name, "binder") ||
+ 	    !strcmp(sb->s_type->name, "cgroup") ||
+-	    !strcmp(sb->s_type->name, "cgroup2") ||
+-	    !strcmp(sb->s_type->name, "bpf"))
++	    !strcmp(sb->s_type->name, "cgroup2"))
+ 		sbsec->flags |= SE_SBGENFS;
+ 
+ 	if (!sbsec->behavior) {
+@@ -1718,6 +1741,39 @@ static int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dent
+ 	case SECURITY_FS_USE_XATTR:
+ 		if (!(inode->i_opflags & IOP_XATTR)) {
+ 			sid = sbsec->def_sid;
++			/* beyond1q / Android 12+: bpffs is a genfs filesystem whose
++			 * inodes advertise no IOP_XATTR (kernel 4.14 bpffs has no
++			 * getxattr/setxattr at all), so without this fallback every
++			 * inode keeps the mount-root label (u:object_r:fs_bpf:s0)
++			 * even though the platform policy labels subdirectories by
++			 * path:
++			 *   genfscon bpf /net_shared   u:object_r:fs_bpf_net_shared:s0
++			 *   genfscon bpf /net_private  u:object_r:fs_bpf_net_private:s0
++			 * system_server then aborts while loading the connectivity
++			 * JNI library, because ClatCoordinator verifies the label of
++			 * /sys/fs/bpf/net_shared/... :
++			 *   jniClatCoordinator: context of '/sys/fs/bpf/net_shared' is
++			 *   'u:object_r:fs_bpf:s0' != 'u:object_r:fs_bpf_net_shared:s0'
++			 *   -> libservice-connectivity.so JNI_OnLoad -> abort()
++			 * which in turn makes zygote exit and the whole system cycle.
++			 *
++			 * Resolve the label from the genfscon path table instead, the
++			 * same way the SE_SBGENFS path in the default branch does.
++			 */
++			if ((sbsec->flags & SE_SBGENFS) && !S_ISLNK(inode->i_mode)) {
++				if (opt_dentry) {
++					dentry = dget(opt_dentry);
++				} else {
++					dentry = d_find_alias(inode);
++				}
++				if (dentry) {
++					rc = selinux_genfs_get_sid(dentry, sclass,
++								   sbsec->flags, &sid);
++					dput(dentry);
++					if (rc)
++						goto out;
++				}
++			}
+ 			break;
+ 		}
+ 		/* Need a dentry, since the xattr API requires one.
+@@ -5652,7 +5708,7 @@ static unsigned int selinux_ip_postroute_compat(struct sk_buff *skb,
+ 	struct common_audit_data ad;
+ 	struct lsm_network_audit net = {0,};
+ 	char *addrp;
+-	u8 proto;
++	u8 proto = 0;
+ 
+ 	if (sk == NULL)
+ 		return NF_ACCEPT;
+@@ -7123,7 +7179,7 @@ static __init int selinux_init(void)
+ {
+ 	if (!security_module_enable("selinux")) {
+ // [ SEC_SELINUX_PORTING_COMMON
+-#ifdef CONFIG_ALWAYS_ENFORCE
++#ifdef CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE
+ 		selinux_enabled = 1;
+ #else
+ 		selinux_enabled = 0;
+@@ -7173,8 +7229,10 @@ static __init int selinux_init(void)
+ 		panic("SELinux: Unable to register AVC LSM notifier callback\n");
+ 
+ // [ SEC_SELINUX_PORTING_COMMON
+-#ifdef CONFIG_ALWAYS_ENFORCE
++#ifdef CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE
+ 		selinux_enforcing_boot = 1;
++#elif defined(CONFIG_SECURITY_SELINUX_ALWAYS_PERMISSIVE)
++		selinux_enforcing_boot = 0;
+ #endif
+ // ] SEC_SELINUX_PORTING_COMMON
+ 	if (selinux_enforcing_boot)
+@@ -7267,7 +7325,7 @@ static int __init selinux_nf_ip_init(void)
+ {
+ 	int err;
+ // [ SEC_SELINUX_PORTING_COMMON
+-#ifdef CONFIG_ALWAYS_ENFORCE
++#ifdef CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE
+ 		selinux_enabled = 1;
+ #endif
+ // ] SEC_SELINUX_PORTING_COMMON
+diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
+index 713dbb2d4..c5a7204b5 100755
+--- a/security/selinux/selinuxfs.c
++++ b/security/selinux/selinuxfs.c
+@@ -158,10 +158,13 @@ static ssize_t sel_write_enforce(struct file *file, const char __user *buf,
+ 		goto out;
+ 
+ // [ SEC_SELINUX_PORTING_COMMON
+-#ifdef CONFIG_ALWAYS_ENFORCE
+-	// If build is user build and enforce option is set, selinux is always enforcing
++#ifdef CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE
++	// If always enforce option is set, selinux is always enforcing
+ 	new_value = 1;
+-	length = avc_has_perm(current_sid(), SECINITSID_SECURITY,
++
++ 	old_value = enforcing_enabled(state);
++	length = avc_has_perm(&selinux_state,
++			      current_sid(), SECINITSID_SECURITY,
+ 			      SECCLASS_SECURITY, SECURITY__SETENFORCE,
+ 			      NULL);
+ 	audit_log(current->audit_context, GFP_KERNEL, AUDIT_MAC_STATUS,
+@@ -169,12 +172,27 @@ static ssize_t sel_write_enforce(struct file *file, const char __user *buf,
+ 		new_value, selinux_enforcing,
+ 		from_kuid(&init_user_ns, audit_get_loginuid(current)),
+ 		audit_get_sessionid(current));
+-#if !defined(CONFIG_RKP_KDP)
+ 	selinux_enforcing = new_value;
+-#endif
+-	avc_ss_reset(0);
++	avc_ss_reset(state->avc, 0);
+ 	selnl_notify_setenforce(new_value);
+-	selinux_status_update_setenforce(new_value);
++	selinux_status_update_setenforce(state, new_value);
++#elif defined(CONFIG_SECURITY_SELINUX_ALWAYS_PERMISSIVE)
++	// If always permissive option is set, selinux is always permissive
++	new_value = 0;
++
++ 	old_value = enforcing_enabled(state);
++	length = avc_has_perm(&selinux_state,
++			      current_sid(), SECINITSID_SECURITY,
++			      SECCLASS_SECURITY, SECURITY__SETENFORCE,
++			      NULL);
++	audit_log(current->audit_context, GFP_KERNEL, AUDIT_MAC_STATUS,
++		"config_always_permissive - true; enforcing=%d old_enforcing=%d auid=%u ses=%u",
++		new_value, selinux_enforcing,
++		from_kuid(&init_user_ns, audit_get_loginuid(current)),
++		audit_get_sessionid(current));
++	selinux_enforcing = new_value;
++	selnl_notify_setenforce(new_value);
++	selinux_status_update_setenforce(state, new_value);
+ #else
+ 	new_value = !!new_value;
+ 
+@@ -557,31 +575,32 @@ static ssize_t sel_write_load(struct file *file, const char __user *buf,
+ 	ssize_t length;
+ 	void *data = NULL;
+ 
+-	mutex_lock(&fsi->mutex);
++	/* no partial writes */
++	if (*ppos)
++		return -EINVAL;
++	/* no empty policies */
++	if (!count)
++		return -EINVAL;
++
++	if (count > 64 * 1024 * 1024)
++		return -EFBIG;
+ 
++	mutex_lock(&fsi->mutex);
+ 	length = avc_has_perm(&selinux_state,
+ 			      current_sid(), SECINITSID_SECURITY,
+ 			      SECCLASS_SECURITY, SECURITY__LOAD_POLICY, NULL);
+ 	if (length)
+ 		goto out;
+ 
+-	/* No partial writes. */
+-	length = -EINVAL;
+-	if (*ppos != 0)
+-		goto out;
+-
+-	length = -EFBIG;
+-	if (count > 64 * 1024 * 1024)
+-		goto out;
+-
+-	length = -ENOMEM;
+ 	data = vmalloc(count);
+-	if (!data)
++	if (!data) {
++		length = -ENOMEM;
+ 		goto out;
+-
+-	length = -EFAULT;
+-	if (copy_from_user(data, buf, count) != 0)
++	}
++	if (copy_from_user(data, buf, count) != 0) {
++		length = -EFAULT;
+ 		goto out;
++	}
+ 
+ 	length = security_load_policy(fsi->state, data, count);
+ 	if (length) {
+@@ -600,6 +619,7 @@ out1:
+ 		"policy loaded auid=%u ses=%u",
+ 		from_kuid(&init_user_ns, audit_get_loginuid(current)),
+ 		audit_get_sessionid(current));
++
+ out:
+ 	mutex_unlock(&fsi->mutex);
+ 	vfree(data);
+@@ -2113,7 +2133,7 @@ static int __init init_sel_fs(void)
+ 	int err;
+ 
+ // [ SEC_SELINUX_PORTING_COMMON
+-#ifdef CONFIG_ALWAYS_ENFORCE
++#ifdef CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE
+ 	selinux_enabled = 1;
+ #endif
+ // ] SEC_SELINUX_PORTING_COMMON
+diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
+index 8f1e52f85..37aca0be2 100755
+--- a/security/selinux/ss/services.c
++++ b/security/selinux/ss/services.c
+@@ -762,8 +762,10 @@ out:
+ 	kfree(t);
+ 
+ // [ SEC_SELINUX_PORTING_COMMON
+-#ifdef CONFIG_ALWAYS_ENFORCE
++#ifdef CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE
+ 	selinux_enforcing = 1;
++#elif defined(CONFIG_SECURITY_SELINUX_ALWAYS_PERMISSIVE)
++	selinux_enforcing = 0;
+ #endif
+ 	if (!selinux_enforcing) // SEC_SELINUX_PORTING_COMMON Change to use RKP 
+ 		return 0;
+@@ -1655,8 +1657,10 @@ out:
+ 	kfree(n);
+ 
+ // [ SEC_SELINUX_PORTING_COMMON
+-#ifdef CONFIG_ALWAYS_ENFORCE
++#ifdef CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE
+ 	selinux_enforcing = 1;
++#elif defined(CONFIG_SECURITY_SELINUX_ALWAYS_PERMISSIVE)
++	selinux_enforcing = 0;
+ #endif
+ 	if (!selinux_enforcing) // SEC_SELINUX_PORTING_COMMON Change to use RKP 
+ 		return 0;
+@@ -1958,8 +1962,10 @@ static inline int convert_context_handle_invalid_context(
+ 	u32 len;
+ 
+ // [ SEC_SELINUX_PORTING_COMMON 
+-#ifdef CONFIG_ALWAYS_ENFORCE
++#ifdef CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE
+ 	selinux_enforcing = 1;
++#elif defined(CONFIG_SECURITY_SELINUX_ALWAYS_PERMISSIVE)
++	selinux_enforcing = 0;
+ #endif
+ 	if (!selinux_enforcing) // SEC_SELINUX_PORTING_COMMON Change to use RKP
+ 		return -EINVAL;
+diff --git a/security/selinux/ss/status.c b/security/selinux/ss/status.c
+index 5d6a28acc..d98d06440 100755
+--- a/security/selinux/ss/status.c
++++ b/security/selinux/ss/status.c
+@@ -57,8 +57,10 @@ struct page *selinux_kernel_status_page(struct selinux_state *state)
+ 			status->version = SELINUX_KERNEL_STATUS_VERSION;
+ 			status->sequence = 0;
+ // [ SEC_SELINUX_PORTING_COMMON
+-#ifdef CONFIG_ALWAYS_ENFORCE
++#ifdef CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE
+ 			status->enforcing = 1;
++#elif defined(CONFIG_SECURITY_SELINUX_ALWAYS_PERMISSIVE)
++			status->enforcing = 0;
+ #else
+ 			status->enforcing = enforcing_enabled(state);
+ #endif

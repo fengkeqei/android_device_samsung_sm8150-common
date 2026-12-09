@@ -1,0 +1,17 @@
+diff --git a/scripts/gen_build_prop.py b/scripts/gen_build_prop.py
+index 80f76de..a219437 100644
+--- a/scripts/gen_build_prop.py
++++ b/scripts/gen_build_prop.py
+@@ -128,7 +128,11 @@ def parse_args():
+     config["BuildThumbprint"] = args.build_thumbprint_file.read().strip()
+ 
+   config["CustomDesc"] = config["BuildDesc"]
+-  config["CustomDevice"] = config["DeviceName"]
++  # Avium beyond1q: the build target is named beyond1q, but the device's real
++  # codename is beyond1qlte (SM-G9730). Report that as the custom device used
++  # by About phone / Updater; ro.product.device stays untouched.
++  config["CustomDevice"] = ("beyond1qlte" if config["DeviceName"] == "beyond1q"
++                            else config["DeviceName"])
+ 
+   if config["BuildNumber"].startswith("eng."):
+     config["BuildNumber"] = config["DateUtc"]

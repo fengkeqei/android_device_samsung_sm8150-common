@@ -1,5 +1,5 @@
 diff --git a/su/su.cpp b/su/su.cpp
-index 1a1ab6bf..a27952b4 100644
+index 1a1ab6b..a27952b 100644
 --- a/su/su.cpp
 +++ b/su/su.cpp
 @@ -81,7 +81,14 @@ void extract_uidgids(const char* uidgids, uid_t* uid, gid_t* gid, gid_t* gids, i

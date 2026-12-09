@@ -1,4 +1,10 @@
 soong_namespace {
+    imports: [
+        "vendor/qcom/opensource/display",
+        "vendor/qcom/opensource/data-ipa-cfg-mgr-legacy-um",
+        "vendor/qcom/opensource/dataservices",
+        "vendor/samsung/sm8150-common",
+    ],
 }
 
 // QTI perfd client stub from the stock firmware. No AOSP module provides it in
@@ -16,8 +22,11 @@ cc_prebuilt_library_shared {
         android_arm64: {
             srcs: ["vendor_libs/lib64/libqti-perfd-client.so"],
         },
+        android_arm: {
+            srcs: ["vendor_libs/lib/libqti-perfd-client.so"],
+        },
     },
-    compile_multilib: "64",
+    compile_multilib: "both",
     check_elf_files: false,
     soc_specific: true,
 }
@@ -94,7 +103,7 @@ cc_binary {
         "libutils",
     ],
     compile_multilib: "64",
-    // avium: rc is installed by vendor_native_prebuilts.mk instead. This
+    // uwu: rc is installed by vendor_native_prebuilts.mk instead. This
     // module's init_rc install step was not part of the vendorimage dependency
     // graph, so the staging file went stale and was dropped from the image
     // file list (soundtrigger_service.rc missing from vendor.img).
@@ -163,3 +172,1064 @@ cc_binary {
     compile_multilib: "64",
 }
 
+
+
+// beyond1q: force Soong to build the vendor variants of the HIDL interface
+// libraries the Samsung vendor HAL blobs link against.
+//
+// Background: every Samsung vendor HAL in this tree is a prebuilt blob declared
+// with DISABLE_DEPS, so nothing in Soong's dependency graph references the
+// hidl_interface modules they need. hidl_interface defaults to
+// Vendor_available = true (system/tools/hidl/build/hidl_interface.go:569), but
+// Soong only *builds* the vendor variant when a vendor module depends on it --
+// that is why android.hardware.keymaster@4.0 has an
+// android_vendor_arm64_armv8-2a_shared_cfi directory (the keymaster service in
+// this file depends on it) while android.hardware.health@2.0 has none.
+//
+// Without the vendor variants the blobs fail at runtime with
+// "CANNOT LINK EXECUTABLE ... library ... not found", which is what the
+// post-build inject_vendor_hidl_libs.sh was working around by copying the
+// system variants into the vendor image by hand. Listing them as shared_libs
+// here lets Soong do it properly: it builds the vendor variant, installs it to
+// /vendor/lib64, and applies the right SELinux label, with no post-processing.
+//
+// This module is never installed (no PRODUCT_PACKAGES entry); it exists only to
+// carry the dependency edges.
+cc_library_shared {
+    name: "beyond1q_vendor_hidl_deps",
+    vendor: true,
+    srcs: ["vendor_libs/hidl_deps_stub.cpp"],
+    shared_libs: [
+        "android.frameworks.cameraservice.service@2.0",
+        "android.frameworks.cameraservice.service@2.1",
+        "android.frameworks.sensorservice@1.0",
+        "android.hardware.audio.common@4.0",
+        "android.hardware.automotive.vehicle@2.0",
+        "android.hardware.biometrics.fingerprint@2.1",
+        "android.hardware.camera.device@3.3",
+        "android.hardware.camera.device@3.4",
+        "android.hardware.camera.device@3.5",
+        "android.hardware.camera.device@3.6",
+        "android.hardware.camera.provider@2.5",
+        "android.hardware.camera.provider@2.6",
+        "android.hardware.drm@1.0",
+        "android.hardware.drm@1.1",
+        "android.hardware.drm@1.2",
+        "android.hardware.drm@1.3",
+        "android.hardware.gnss.measurement_corrections@1.0",
+        "android.hardware.gnss@1.0",
+        "android.hardware.gnss@1.1",
+        "android.hardware.gnss@2.0",
+        "android.hardware.gnss@2.1",
+        "android.hardware.graphics.bufferqueue@2.0",
+        "android.hardware.graphics.composer@2.2",
+        "android.hardware.graphics.composer@2.3",
+        "android.hardware.graphics.composer@2.4",
+        "android.hardware.health@1.0",
+        "android.hardware.health@2.0",
+        "android.hardware.health@2.1",
+        "android.hardware.media.bufferpool@2.0",
+        "android.hardware.media.c2@1.0",
+        "android.hardware.memtrack@1.0-impl",
+        "android.hardware.neuralnetworks@1.0",
+        "android.hardware.neuralnetworks@1.1",
+        "android.hardware.neuralnetworks@1.2",
+        "android.hardware.neuralnetworks@1.3",
+        "android.hardware.radio.config@1.0",
+        "android.hardware.radio.config@1.1",
+        "android.hardware.radio.config@1.2",
+        "android.hardware.radio.deprecated@1.0",
+        "android.hardware.radio@1.5",
+        "android.hardware.radio@1.6",
+        "android.hardware.tetheroffload.config@1.0",
+        "android.hardware.tetheroffload.control@1.0",
+        "android.hardware.thermal@1.0",
+        "android.hardware.thermal@2.0",
+        "android.hardware.usb@1.0",
+        "android.hardware.usb@1.1",
+        "android.hardware.usb@1.2",
+        "android.hardware.usb@1.3",
+        "android.hardware.wifi.hostapd@1.0",
+        "android.hardware.wifi.hostapd@1.1",
+        "android.hardware.wifi.hostapd@1.2",
+        "android.hardware.wifi.supplicant@1.0",
+        "android.hardware.wifi@1.0",
+        "android.hardware.wifi@1.1",
+        "android.hardware.wifi@1.2",
+        "android.hardware.wifi@1.3",
+        "android.hardware.wifi@1.4",
+        "android.system.net.netd@1.1",
+        "camera.device@3.3-impl",
+        "camera.device@3.4-impl",
+        "camera.device@3.5-impl",
+        "libcodec2",
+        "libcodec2_hidl@1.0",
+        "libcodec2_soft_common",
+        "libcodec2_vndk",
+        "libgrallocusage",
+        "libkeystore-engine-wifi-hidl",
+        "libprocessgroup",
+        "libqti_vndfwk_detect",
+        "libsensorndkbridge",
+        "libsfplugin_ccodec_utils",
+        "libstagefright_bufferpool@2.0.1",
+        "libstagefright_flacdec",
+        "libstagefright_softomx",
+        "vendor.display.config@1.10",
+        "vendor.display.config@1.11",
+        "vendor.display.config@1.4",
+        "vendor.display.config@1.5",
+        "vendor.display.config@1.6",
+        "vendor.display.config@1.7",
+        "vendor.display.config@1.8",
+        "vendor.display.config@1.9",
+        "vendor.display.config@2.0",
+        "vendor.nxp.nxpnfc@1.0",
+        "vendor.qti.hardware.bluetooth_audio@2.0",
+        "vendor.qti.hardware.camera.device@1.0",
+        "vendor.qti.hardware.display.allocator@3.0",
+        "vendor.qti.hardware.display.allocator@4.0",
+        "vendor.qti.hardware.display.mapper@1.0",
+        "vendor.qti.hardware.display.mapper@1.1",
+        "vendor.qti.hardware.display.mapper@2.0",
+        "vendor.qti.hardware.display.mapper@3.0",
+        "vendor.qti.hardware.display.mapper@4.0",
+        "vendor.qti.hardware.display.mapperextensions@1.0",
+        "vendor.qti.hardware.display.mapperextensions@1.1",
+        "vendor.qti.hardware.perf@2.0",
+        "vendor.qti.hardware.perf@2.1",
+        "vendor.qti.hardware.perf@2.2",
+    ],
+    compile_multilib: "both",
+}
+
+// TEMPORARY diagnostic for the tethering dnsmasq exec failure (exit 127).
+// Not installed by any PRODUCT_PACKAGES; built with "m spawntest" and pushed
+// to /data/local/tmp for manual runs. Remove once the tether bug is closed.
+cc_binary {
+    name: "spawntest",
+    owner: "samsung",
+    srcs: ["spawntest.c"],
+    cflags: ["-Wall"],
+}
+
+// 21 vendor blob libraries (QTI display/GPS/loc/OMX, fp test) restored from
+// the known-good vendor image (vendor_working_20261130.img). No AOSP source
+// module provides them, so prebuilts are the only way to ship them.
+//
+// The other 74 missing libs (android.hardware.*@x.y, libhidlmemory,
+// libwpa_client, ...) ARE built from AOSP sources -- they are added to
+// PRODUCT_PACKAGES by name in vendor_native_fixes.mk instead of being
+// duplicated here as prebuilts (kati: "overriding commands for target").
+//
+// Background: these 95 libs used to reach /vendor/lib64 only through the
+// inject_vendor_hidl_libs.sh stock-lib injection loop. The tree-native
+// build dropped that loop and 14 vendor services died with CANNOT LINK
+// (libhidlmemory, android.hidl.allocator@1.0, libgps.utils, ...), hanging
+// the device on the boot logo (2026-11-30).
+//
+// The 8 LLNDK libs and the stock EGL family are deliberately NOT here:
+// shipping them makes linkerconfig abort with "duplicate: ... provided by
+// default and system in [vendor]".
+
+// 74 vendor interface/support libraries restored from the known-good vendor
+// image (vendor_working_20261130.img). Their AOSP source modules do not build
+// vendor variants on this product (verified: no android_vendor_* intermediate),
+// so PRODUCT_PACKAGES by module name cannot install them; prebuilt blobs are
+// the only way. Together with the 15 QTI blobs and the 6 Make prebuilts in
+// vendor_hidl_prebuilts.mk this is the full 95-lib set that the
+// inject_vendor_hidl_libs.sh injection loop used to provide.
+
+// 15 QTI vendor blob libraries with no AOSP source module (display/GPS/OMX/
+// DRM helpers), restored from the known-good vendor image. The other 74
+// interface libs are installed from AOSP sources via PRODUCT_PACKAGES by
+// module name (see vendor_native_fixes.mk); 6 GPS/loc/OpenCL blobs are Make
+// prebuilts in vendor_hidl_prebuilts.mk.
+
+// 74 HIDL interface / support libraries (audio.common, power@1.x, nfc@1.x,
+// keymaster@3/4, hidl.token, hidl.allocator, codec2_hidl, wpa_client, lzma,
+// ...) restored as prebuilts from the known-good vendor image. Their
+// hidl_interface / cc_library definitions in the AOSP tree do not set
+// vendor_available on this product, so no vendor variant is built and
+// PRODUCT_PACKAGES by module name cannot install them; blobs are the only
+// way. Combined with the 15 QTI blobs above and 6 Make prebuilts in
+// vendor_hidl_prebuilts.mk this is the full 95-lib set that
+// inject_vendor_hidl_libs.sh used to inject.
+// 74 HIDL interface / support libs (audio.common, power@1.x, nfc@1.x,
+// keymaster@3/4, hidl.token/allocator, codec2_hidl, wpa_client, lzma, ...)
+// restored as prebuilts from the known-good vendor image. These are
+// REQUIRED: their AOSP source modules have no vendor_available on this
+// product, so soong never installs them into vendor (the transitive install
+// rules exist in installs.mk but are outside the vendorimage closure --
+// verified across builds 5-14). Without them 14 vendor services die with
+// CANNOT LINK and the device hangs on the boot logo. The 8 LLNDK libs and
+// stock EGL family stay OUT: shipping them makes linkerconfig abort with
+// "duplicate: ... provided by default and system in [vendor]".
+
+// 74 HIDL interface / support libs restored as *preferred* prebuilts under their
+// AOSP module names. Their source modules lack vendor_available on this
+// product; several of them DO get vendor variants via vendored-HAL dependency
+// chains, and those transitive installs collide with any same-target Make
+// prebuilt. Naming them like the source module with prefer:true makes soong
+// install exactly one copy (the prebuilt) and the dependency chain keeps
+// working. The 8 LLNDK libs and the stock EGL family stay OUT: shipping them
+// makes linkerconfig abort with "duplicate: ... provided by default and system
+// in [vendor]".
+
+// Vendor blob libraries restored from the known-good image
+// (vendor_working_20261130.img). Unique module names (samsung_vlib_*) keep
+// them out of the way of AOSP source modules; the PRODUCT_PACKAGES list in
+// vendor_native_fixes.mk decides which ones are actually packaged. Modules
+// that Soong already packages into vendor.img are dropped from that list
+// (see the comment there) to avoid duplicate install commands.
+
+// ============================================================
+// 32-bit vendor libraries and gralloc/allocator pieces.  These were present
+// in the known-good stock image but had no Soong module in this tree; the
+// 32-bit camera provider HAL and the QTI gralloc mapper need them.
+// ============================================================
+
+cc_prebuilt_binary {
+    name: "samsung_vendor_allocator_service",
+    stem: "vendor.qti.hardware.display.allocator-service",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    relative_install_path: "hw",
+    init_rc: ["vendor_libs/etc/init/vendor.qti.hardware.display.allocator-service.rc"],
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["vendor_libs/bin/hw/vendor.qti.hardware.display.allocator-service"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+}
+
+vintf_fragment {
+    name: "samsung_vintf_display_allocator",
+    src: "vendor_libs/etc/vintf/manifest/vendor.qti.hardware.display.allocator-service.xml",
+    soc_specific: true,
+}
+
+vintf_fragment {
+    name: "samsung_vintf_graphics_mapper",
+    src: "vendor_libs/etc/vintf/manifest/android.hardware.graphics.mapper-impl-qti-display.xml",
+    soc_specific: true,
+}
+
+// ============================================================
+// Stock vendor blobs (Soong prebuilts), generated from vendor_libs.
+//
+// Same model as LineageOS proprietary vendor blobs: the vendor image content
+// is declared through Soong modules, not copied into the image afterwards.
+// SKIP: libraries that the system namespace also provides (LLNDK/EGL) and
+// modules whose AOSP build must win.
+// ============================================================
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_android_hardware_gatekeeper_1_0_impl",
+    stem: "android.hardware.gatekeeper@1.0-impl",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/android.hardware.gatekeeper@1.0-impl.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libOmxSwVdec",
+    stem: "libOmxSwVdec",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libOmxSwVdec.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libOmxSwVencMpeg4",
+    stem: "libOmxSwVencMpeg4",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libOmxSwVencMpeg4.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libbatching",
+    stem: "libbatching",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libbatching.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libdisplaydebug",
+    stem: "libdisplaydebug",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libdisplaydebug.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libdisplaydebug.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libdrmutils",
+    stem: "libdrmutils",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libdrmutils.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libdrmutils.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libgeofencing",
+    stem: "libgeofencing",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libgeofencing.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libgpu_tonemapper",
+    stem: "libgpu_tonemapper",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libgpu_tonemapper.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libgpu_tonemapper.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libgralloccore",
+    stem: "libgralloccore",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libgralloccore.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libgralloccore.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libgrallocutils",
+    stem: "libgrallocutils",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libgrallocutils.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libgrallocutils.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libmm_omxcore",
+    stem: "libmm-omxcore",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libmm-omxcore.so"],
+        },
+    },
+    compile_multilib: "64",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libqdutils",
+    stem: "libqdutils",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libqdutils.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libqdutils.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libqservice",
+    stem: "libqservice",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libqservice.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libqservice.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libsdmcore",
+    stem: "libsdmcore",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libsdmcore.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libsdmcore.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libsdmutils",
+    stem: "libsdmutils",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libsdmutils.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libsdmutils.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_hw_android_hardware_graphics_mapper_3_0_impl_qti_display",
+    stem: "android.hardware.graphics.mapper@3.0-impl-qti-display",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/hw/android.hardware.graphics.mapper@3.0-impl-qti-display.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/hw/android.hardware.graphics.mapper@3.0-impl-qti-display.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+    relative_install_path: "hw",
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_hw_android_hardware_graphics_mapper_4_0_impl_qti_display",
+    stem: "android.hardware.graphics.mapper@4.0-impl-qti-display",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/hw/android.hardware.graphics.mapper@4.0-impl-qti-display.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/hw/android.hardware.graphics.mapper@4.0-impl-qti-display.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+    relative_install_path: "hw",
+}
+
+// beyond1q: camera/media implementation blobs. These are the stock
+// libraries the prebuilt Samsung camera HAL/CamX stack is linked against;
+// the AOSP builds of the same sonames are not ABI-compatible with it.
+// Vendor dependency anchors for the camera/media implementation libraries.
+// They are installed because a vendor library depends on them, which is the
+// dependency-driven install model (no PRODUCT_PACKAGES name collision with
+// Make host modules such as liblzma).
+cc_library_shared {
+    name: "samsung_camera_libs64",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    compile_multilib: "64",
+    srcs: ["vendor_libs/empty_cam.c"],
+    shared_libs: [
+        "camera.device@1.0-impl",
+        "android.hardware.camera.provider@2.4-legacy",
+        "android.hardware.camera.provider@2.5-legacy",
+        "libdrm",
+        "libexif",
+        "libjsoncpp",
+        "liblzma",
+        "libpcre2",
+        "libtinyxml",
+    ],
+    strip: {
+        none: true,
+    },
+}
+
+cc_library_shared {
+    name: "samsung_camera_libs32",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    compile_multilib: "32",
+    srcs: ["vendor_libs/empty_cam.c"],
+    shared_libs: [
+        // The 32-bit Samsung camera provider DT_NEEDs
+        // /vendor/lib/libcamera_metadata.so. Pulling the module through this
+        // 32-bit vendor anchor makes Soong build and install the 32-bit vendor
+        // variant; listing it in PRODUCT_PACKAGES only installs /system/lib.
+        "libcamera_metadata",
+        "camera.device@1.0-impl",
+        "android.hardware.camera.provider@2.4-legacy",
+        "android.hardware.camera.provider@2.5-legacy",
+        "libdrm",
+        "libexif",
+        "libjsoncpp",
+        "liblzma",
+        "libpcre2",
+        "libtinyxml",
+    ],
+    strip: {
+        none: true,
+    },
+}
+
+// Vendor dependency anchor: installs the AOSP-built interface libraries that
+// the prebuilt Samsung vendor HALs need at runtime (vfix3 parity set).
+cc_library_shared {
+    name: "samsung_vendor_libs_anchor64",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    compile_multilib: "64",
+    srcs: ["vendor_libs/empty_cam.c"],
+    shared_libs: [
+        "android.hardware.audio.common-util",
+        "android.hardware.audio.common@2.0",
+        "android.hardware.audio.common@2.0-util",
+        "android.hardware.audio.common@4.0-util",
+        "android.hardware.audio.common@5.0-util",
+        "android.hardware.audio.common@6.0",
+        "android.hardware.audio.common@6.0-util",
+        "android.hardware.automotive.vehicle@2.0-manager-lib",
+        "android.hardware.configstore-utils",
+        "android.hardware.dumpstate@1.0",
+        "android.hardware.dumpstate@1.1",
+        "android.hardware.keymaster@3.0",
+        "android.hardware.keymaster@4.0",
+        "android.hardware.media.c2@1.1",
+        "android.hardware.nfc@1.0",
+        "android.hardware.nfc@1.1",
+        "android.hardware.nfc@1.2",
+        "android.hardware.power@1.0",
+        "android.hardware.power@1.1",
+        "android.hardware.power@1.2",
+        "android.hardware.power@1.3",
+        "android.hardware.security.rkp-V3-ndk",
+        "android.hardware.soundtrigger@2.0",
+        "android.hardware.soundtrigger@2.0-core",
+        "android.hidl.allocator@1.0",
+        "android.hidl.memory.token@1.0",
+        "android.hidl.token@1.0",
+        "android.hidl.token@1.0-utils",
+        "lib_android_keymaster_keymint_utils",
+        "libalsautils",
+        "libaudiofoundation",
+        "libaudioroute",
+        "libavservices_minijail",
+        "libavservices_minijail_vendor",
+        "libcamera2ndk_vendor",
+        "libcodec2_hidl@1.1",
+        "libcodec2_simple_component",
+        "libcurl",
+        "libdumpstateutil",
+        "libhidlmemory",
+        "libjson",
+        "libkeymaster_messages",
+        "libkeymint",
+        "libkeystore-wifi-hidl",
+        "libnetfilter_conntrack",
+        "libnfnetlink",
+        "liboffloadhal",
+        "libpuresoftkeymasterdevice",
+        "librmnetctl",
+        "libsoft_attestation_cert",
+        "libstagefright_bufferqueue_helper",
+        "libtinyalsa",
+        "libtinycompress",
+        "libunwindstack",
+        "libvndfwk_detect_jni.qti",
+        "libwpa_client",
+        "nfc_nci_nxp",
+        "vendor.qti.hardware.btconfigstore@1.0",
+        "vendor.qti.hardware.btconfigstore@2.0",
+        "vendor.qti.hardware.display.allocator@1.0",
+        "vendor.qti.hardware.display.composer@1.0",
+        "vendor.qti.hardware.display.composer@2.0",
+    ],
+    strip: {
+        none: true,
+    },
+}
+
+cc_library_shared {
+    name: "samsung_vendor_libs_anchor32",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    compile_multilib: "32",
+    srcs: ["vendor_libs/empty_cam.c"],
+    shared_libs: [
+        "android.hardware.audio.common-util",
+        "android.hardware.audio.common@6.0",
+        "android.hardware.audio.common@6.0-util",
+        "android.hardware.configstore-utils",
+        "android.hardware.configstore@1.0",
+        "android.hardware.configstore@1.1",
+        "android.hardware.dumpstate@1.0",
+        "android.hardware.dumpstate@1.1",
+        "android.hardware.keymaster@3.0",
+        "android.hardware.keymaster@4.0",
+        "android.hardware.keymaster@4.1",
+        "android.hardware.nfc@1.0",
+        "android.hardware.nfc@1.1",
+        "android.hardware.nfc@1.2",
+        "android.hardware.power@1.0",
+        "android.hardware.power@1.1",
+        "android.hardware.power@1.2",
+        "android.hardware.power@1.3",
+        "android.hardware.sensors@2.0",
+        "android.hardware.sensors@2.0-ScopedWakelock",
+        "android.hardware.sensors@2.1",
+        "android.hidl.allocator@1.0",
+        "libaudioroute",
+        "libcodec2_hidl@1.1",
+        "libdumpstateutil",
+        "libgui_vendor",
+        "libjson",
+        "libpower",
+        "librmnetctl",
+        "libsqlite",
+        "libtinyalsa",
+        "libtinycompress",
+        "libunwindstack",
+        "libwpa_client",
+        "vendor.qti.hardware.display.allocator@1.0",
+    ],
+    strip: {
+        none: true,
+    },
+}
+
+// GPS/loc/OpenCL/fingerprint/xml blobs with no AOSP module in this tree.
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libgps_utils",
+    stem: "libgps.utils",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libgps.utils.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libgps.utils.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_liblocation_api",
+    stem: "liblocation_api",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/liblocation_api.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/liblocation_api.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libloc_core",
+    stem: "libloc_core",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libloc_core.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libloc_core.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libOpenCL",
+    stem: "libOpenCL",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libOpenCL.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libOpenCL.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libsynaFpSensorTestNwd",
+    stem: "libsynaFpSensorTestNwd",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libsynaFpSensorTestNwd.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libsynaFpSensorTestNwd.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+cc_prebuilt_library_shared {
+    name: "samsung_vblob_libxml",
+    stem: "libxml",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: ["vendor_libs/lib/libxml.so"],
+        },
+        android_arm64: {
+            srcs: ["vendor_libs/lib64/libxml.so"],
+        },
+    },
+    compile_multilib: "both",
+    check_elf_files: false,
+}
+
+// ============================================================
+// Samsung/Broadcom wpa_supplicant (BCM4375).
+//
+// A16's uwu supplicant left TX AMPDU/Block-Ack unestablished on 2.4GHz
+// (91% of frames retried, ~10Mbps). The stock Samsung supplicant drives the
+// same driver/firmware correctly (129.8Mbps down / 82.2Mbps up measured,
+// tx retries 24 vs 46491). It is a stock blob, so it comes in as prebuilts:
+// the binary, its init rc (HIDL ISupplicant 1.0-1.3 + ISehSupplicant
+// 3.0/3.1) and the VINTF fragment that lets the framework's
+// SupplicantStaIfaceHal pick the HIDL implementation.
+//
+// The blob was linked against OpenSSL's sk_* API. BoringSSL exports all of
+// it except sk_dup, which is why init starts wpa_supplicant_launcher: it
+// LD_PRELOADs libskdup_shim and then execs the blob.
+// ============================================================
+cc_prebuilt_binary {
+    name: "samsung_wpa_supplicant",
+    stem: "wpa_supplicant_samsung",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    relative_install_path: "hw",
+    srcs: ["vendor_libs/bin/hw/wpa_supplicant"],
+    // Anchor for the vendor copies of the HIDL interface libs the blob
+    // expects. The vendor image otherwise only carries @1.0 (stock blob).
+    shared_libs: [
+        "android.hardware.wifi.supplicant@1.1",
+        "android.hardware.wifi.supplicant@1.2",
+        "android.hardware.wifi.supplicant@1.3",
+    ],
+    compile_multilib: "64",
+    strip: {
+        none: true,
+    },
+    check_elf_files: false,
+}
+
+
+cc_library_shared {
+    name: "libskdup_shim",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    srcs: ["wpa_supplicant/sk_dup_shim.c"],
+    // Resolved lazily from the global namespace where the blob's libcrypto.so
+    // is already loaded; see sk_dup_shim.c.
+    allow_undefined_symbols: true,
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+    compile_multilib: "64",
+    strip: {
+        none: true,
+    },
+}
+
+prebuilt_etc {
+    name: "samsung_wpa_supplicant_rc",
+    owner: "samsung",
+    src: "wpa_supplicant/android.hardware.wifi.supplicant_hidl.rc",
+    filename: "android.hardware.wifi.supplicant_hidl.rc",
+    sub_dir: "init",
+    vendor: true,
+    soc_specific: true,
+}
+
+vintf_fragment {
+    name: "samsung_vintf_wifi_supplicant_hidl",
+    src: "wpa_supplicant/android.hardware.wifi.supplicant.hidl.xml",
+    soc_specific: true,
+}
+
+// ============================================================
+// Samsung/Broadcom hostapd (BCM4375).
+//
+// The AOSP AIDL hostapd cannot serve 802.11ax on this driver: nl80211 exposes
+// no HE AP capabilities, so hostapd falls back to 11n even when the framework
+// requests AX. Samsung's stock hostapd forces 11ax through its bcmdhd path
+// ("succeeded to enable 11ax mode for softap"), which is how stock OneUI
+// serves a Wi-Fi 6 hotspot. Its HIDL IHostapd 1.0-1.2 + ISehHostapd 3.0 are
+// consumed by the framework's HostapdHalHidlImp fallback.
+// ============================================================
+cc_prebuilt_binary {
+    name: "samsung_hostapd",
+    stem: "hostapd_samsung",
+    owner: "samsung",
+    vendor: true,
+    soc_specific: true,
+    relative_install_path: "hw",
+    srcs: ["vendor_libs/bin/hw/hostapd"],
+    shared_libs: [
+        "android.hardware.wifi.hostapd@1.0",
+        "android.hardware.wifi.hostapd@1.1",
+        "android.hardware.wifi.hostapd@1.2",
+        "vendor.samsung.hardware.wifi.hostapd@3.0",
+    ],
+    compile_multilib: "64",
+    strip: {
+        none: true,
+    },
+    check_elf_files: false,
+}
+
+prebuilt_etc {
+    name: "samsung_hostapd_rc",
+    owner: "samsung",
+    src: "hostapd/android.hardware.wifi.hostapd_hidl.rc",
+    filename: "android.hardware.wifi.hostapd_hidl.rc",
+    sub_dir: "init",
+    vendor: true,
+    soc_specific: true,
+}
+
+vintf_fragment {
+    name: "samsung_vintf_hostapd_hidl",
+    src: "hostapd/android.hardware.wifi.hostapd.hidl.xml",
+    soc_specific: true,
+}
+
+// Framework-side VINTF declaration for the AIDL IRadioIms slice that the
+// system-domain radio compat bridge publishes. Without it servicemanager's
+// isDeclared() rejects android.hardware.radio.ims.IRadioIms/slot1, RIL never
+// binds the IMS radio proxy and every VoLTE call fails with ImsReasonInfo 145.
+vintf_fragment {
+    name: "samsung_vintf_radio_ims_framework",
+    src: "radio_ims_framework.xml",
+}
+
+// Diagnostics for the camera provider's Samsung extension: prints the hidden
+// camera ids returned by ISehCameraProvider::sehGetCameraIdList().
+cc_binary {
+    name: "sehcamids",
+    owner: "samsung",
+    vendor: true,
+    srcs: ["tools/sehcamids.cpp"],
+    shared_libs: [
+        "android.hidl.base@1.0",
+        "android.hidl.manager@1.0",
+        "libhidlbase",
+        "libhwbinder",
+        "libutils",
+        "libbase",
+        "liblog",
+    ],
+    cflags: [
+        "-Wall",
+    ],
+    compile_multilib: "64",
+}

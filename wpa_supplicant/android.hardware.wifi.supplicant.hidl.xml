@@ -1,0 +1,18 @@
+<manifest version="1.0" type="device">
+    <!-- Samsung's stock wpa_supplicant blob registers the HIDL supplicant
+         interfaces; the framework's SupplicantStaIfaceHal checks this VINTF
+         entry (getTransport on V1_0) and falls back to the HIDL
+         implementation when the AIDL supplicant is not declared. -->
+    <hal format="hidl">
+        <name>android.hardware.wifi.supplicant</name>
+        <transport>hwbinder</transport>
+        <version>1.0</version>
+        <version>1.1</version>
+        <version>1.2</version>
+        <version>1.3</version>
+        <interface>
+            <name>ISupplicant</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+</manifest>

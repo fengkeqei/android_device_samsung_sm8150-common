@@ -1,0 +1,45 @@
+// Uwu beyond1q: the KeyMint reference service lives in the VENDOR partition.
+//
+// Why a prebuilt instead of building the module with vendor: true:
+//   * libbinder's ProcessState picks /dev/vndbinder for any binary built for
+//     the vendor partition (__ANDROID_VNDK__), and this bp4a's unified binder
+//     backend has no system<->vndbinder bridge, so keystore2 would never see
+//     the service (live proof: NAME_NOT_FOUND -> InitFatalReboot).
+//   * the source module android.hardware.security.keymint-service.uwu is
+//     therefore built as a PLATFORM binary (registers on /dev/binder). We ship
+//     that exact ELF here, byte for byte, so the proven behaviour is preserved.
+//
+// Refresh procedure when service.cpp changes:
+//   m android.hardware.security.keymint-service.uwu
+//   cp out/target/product/beyond1q/system/bin/hw/\
+//      android.hardware.security.keymint-service.uwu \
+//      device/samsung/sm8150-common/keymint/
+//
+// The three shared libraries it needs (libkeymint, lib_android_keymaster_
+// keymint_utils, android.hardware.security.rkp-V3-ndk) are copied to
+// /vendor/lib64 by common.mk; the binary's RUNPATH ($ORIGIN/../lib64) puts
+// that directory first. The VINTF declaration already exists in the stock
+// /vendor/etc/vintf/manifest.xml, so no vintf_fragment_modules here (a second
+// declaration aborts the service at startup).
+cc_prebuilt_binary {
+    name: "samsung_keymint_vendor",
+    owner: "samsung",
+    // Keep the promised install name: uwu.keymint.rc execs
+    // /vendor/bin/hw/android.hardware.security.keymint-service.uwu.
+    stem: "android.hardware.security.keymint-service",
+    srcs: ["android.hardware.security.keymint-service"],
+    vendor: true,
+    relative_install_path: "hw",
+    // init_rc installs to /vendor/etc/init/uwu.keymint.rc. The binary keeps
+    // its AOSP vendor file label (hal_keymint_default_exec), so it starts in
+    // the hal_keymint_default domain -- that is the domain our
+    // sepolicy/vendor/hal_keymint_default.te grants the system-servicemanager
+    // add rules to.
+    init_rc: ["android.hardware.security.keymint-service.rc"],
+    strip: {
+        none: true,
+    },
+    // The ELF is a platform build (links /system/lib64 at runtime on purpose);
+    // Soong's vendor-dependency check would reject it.
+    check_elf_files: false,
+}

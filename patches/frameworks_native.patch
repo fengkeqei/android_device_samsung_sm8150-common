@@ -1,5 +1,5 @@
 diff --git a/cmds/servicemanager/vndservicemanager.rc b/cmds/servicemanager/vndservicemanager.rc
-index 80af1d1377..07fe960ffe 100644
+index 80af1d1..07fe960 100644
 --- a/cmds/servicemanager/vndservicemanager.rc
 +++ b/cmds/servicemanager/vndservicemanager.rc
 @@ -3,7 +3,6 @@ service vndservicemanager /vendor/bin/vndservicemanager /dev/vndbinder
@@ -11,7 +11,7 @@ index 80af1d1377..07fe960ffe 100644
      onrestart class_restart hal
      onrestart class_restart early_hal
 diff --git a/libs/binder/Android.bp b/libs/binder/Android.bp
-index ab97db7179..b6e5e904a4 100644
+index ab97db7..b6e5e90 100644
 --- a/libs/binder/Android.bp
 +++ b/libs/binder/Android.bp
 @@ -623,8 +623,29 @@ cc_defaults {
@@ -46,7 +46,7 @@ index ab97db7179..b6e5e904a4 100644
          },
          host: {
 diff --git a/libs/binder/IServiceManager.cpp b/libs/binder/IServiceManager.cpp
-index 0a564aa0fb..f74d65d434 100644
+index 0a564aa..f74d65d 100644
 --- a/libs/binder/IServiceManager.cpp
 +++ b/libs/binder/IServiceManager.cpp
 @@ -551,6 +551,43 @@ bool checkPermission(const String16& permission, pid_t pid, uid_t uid, bool logP
@@ -94,7 +94,7 @@ index 0a564aa0fb..f74d65d434 100644
  
  void* openDeclaredPassthroughHal(const String16& interface, const String16& instance, int flag) {
 diff --git a/libs/binder/include/binder/PermissionCache.h b/libs/binder/include/binder/PermissionCache.h
-index 9c08016af8..53fa0a847f 100644
+index 9c08016..53fa0a8 100644
 --- a/libs/binder/include/binder/PermissionCache.h
 +++ b/libs/binder/include/binder/PermissionCache.h
 @@ -16,7 +16,10 @@
@@ -118,7 +118,7 @@ index 9c08016af8..53fa0a847f 100644
 -#error "This header is not visible to vendors"
 -#endif // __ANDROID_VNDK__
 diff --git a/libs/ui/GraphicBufferMapper.cpp b/libs/ui/GraphicBufferMapper.cpp
-index 7b5a27d9e1..3bc6a36a47 100644
+index 7b5a27d..3bc6a36 100644
 --- a/libs/ui/GraphicBufferMapper.cpp
 +++ b/libs/ui/GraphicBufferMapper.cpp
 @@ -179,6 +179,11 @@ status_t GraphicBufferMapper::unlock(buffer_handle_t handle, base::unique_fd* ou
@@ -149,7 +149,7 @@ index 7b5a27d9e1..3bc6a36a47 100644
                                          android_ycbcr* ycbcr) {
      auto result = lockYCbCr(handle, static_cast<int64_t>(usage), bounds);
 diff --git a/libs/ui/include/ui/GraphicBufferMapper.h b/libs/ui/include/ui/GraphicBufferMapper.h
-index 91aabe9f12..f0285c0da7 100644
+index 91aabe9..f0285c0 100644
 --- a/libs/ui/include/ui/GraphicBufferMapper.h
 +++ b/libs/ui/include/ui/GraphicBufferMapper.h
 @@ -96,6 +96,23 @@ public:

@@ -1,0 +1,304 @@
+diff --git a/src/java/com/android/internal/telephony/RIL.java b/src/java/com/android/internal/telephony/RIL.java
+index 819609e..4c5cf92 100644
+--- a/src/java/com/android/internal/telephony/RIL.java
++++ b/src/java/com/android/internal/telephony/RIL.java
+@@ -680,27 +680,41 @@ public class RIL extends BaseCommands implements CommandsInterface {
+                         + " is disabled");
+                 return null;
+             } else {
++                // beyond1q (Samsung SM8150): try 1.4 FIRST. A15 WORKLOG 44d.
++                // Samsung's libril_sem.so tops out at HIDL IRadio@1.4, so the
++                // stock 1.6 -> 1.5 -> 1.4 order pays ~1 s of HIDL lazy-start
++                // timeout per version per service (8 services x 2 versions =
++                // 16 s > the 10 s system_server startup window) and phone gets
++                // ANR-killed in a restart loop. Worse, a version that is
++                // *declared* in the VINTF manifest but never registered still
++                // resolves a proxy object, so mHalVersion could end up at 1.5
++                // while the actual implementation speaks 1.4 -- the framework
++                // then parses V1_5 structs (mtuV4/mtuV6) out of a V1_4
++                // response, which is exactly why DataCallResponse came back
++                // with mtu=98305500 (0x5DC05DC = two packed 1500s) and every
++                // SETUP_DATA_CALL failed with NAS_SIGNALLING. Binding 1.4
++                // first makes mHalVersion and the wire format agree.
+                 try {
+-                    mRadioProxy = android.hardware.radio.V1_6.IRadio.getService(
++                    mRadioProxy = android.hardware.radio.V1_4.IRadio.getService(
+                             HIDL_SERVICE_NAME[mPhoneId], true);
+-                    mHalVersion.put(HAL_SERVICE_RADIO, RADIO_HAL_VERSION_1_6);
++                    mHalVersion.put(HAL_SERVICE_RADIO, RADIO_HAL_VERSION_1_4);
+                 } catch (NoSuchElementException e) {
+                 }
+ 
+                 if (mRadioProxy == null) {
+                     try {
+-                        mRadioProxy = android.hardware.radio.V1_5.IRadio.getService(
++                        mRadioProxy = android.hardware.radio.V1_6.IRadio.getService(
+                                 HIDL_SERVICE_NAME[mPhoneId], true);
+-                        mHalVersion.put(HAL_SERVICE_RADIO, RADIO_HAL_VERSION_1_5);
++                        mHalVersion.put(HAL_SERVICE_RADIO, RADIO_HAL_VERSION_1_6);
+                     } catch (NoSuchElementException e) {
+                     }
+                 }
+ 
+                 if (mRadioProxy == null) {
+                     try {
+-                        mRadioProxy = android.hardware.radio.V1_4.IRadio.getService(
++                        mRadioProxy = android.hardware.radio.V1_5.IRadio.getService(
+                                 HIDL_SERVICE_NAME[mPhoneId], true);
+-                        mHalVersion.put(HAL_SERVICE_RADIO, RADIO_HAL_VERSION_1_4);
++                        mHalVersion.put(HAL_SERVICE_RADIO, RADIO_HAL_VERSION_1_5);
+                     } catch (NoSuchElementException e) {
+                     }
+                 }
+@@ -911,12 +925,16 @@ public class RIL extends BaseCommands implements CommandsInterface {
+                         break;
+                 }
+ 
++                // beyond1q: 1.4 first, same reasoning as getRadioProxy above.
++                // Each service must bind at the SAME version as the radio proxy,
++                // otherwise the per-service proxy formats requests/responses
++                // with the wrong HIDL struct layout.
+                 if (serviceProxy.isEmpty()
+                         && mHalVersion.get(service).less(RADIO_HAL_VERSION_2_0)) {
+                     try {
+-                        mHalVersion.put(service, RADIO_HAL_VERSION_1_6);
++                        mHalVersion.put(service, RADIO_HAL_VERSION_1_4);
+                         serviceProxy.setHidl(mHalVersion.get(service),
+-                                android.hardware.radio.V1_6.IRadio.getService(
++                                android.hardware.radio.V1_4.IRadio.getService(
+                                         HIDL_SERVICE_NAME[mPhoneId], true));
+                     } catch (NoSuchElementException e) {
+                     }
+@@ -925,9 +943,9 @@ public class RIL extends BaseCommands implements CommandsInterface {
+                 if (serviceProxy.isEmpty()
+                         && mHalVersion.get(service).less(RADIO_HAL_VERSION_2_0)) {
+                     try {
+-                        mHalVersion.put(service, RADIO_HAL_VERSION_1_5);
++                        mHalVersion.put(service, RADIO_HAL_VERSION_1_6);
+                         serviceProxy.setHidl(mHalVersion.get(service),
+-                                android.hardware.radio.V1_5.IRadio.getService(
++                                android.hardware.radio.V1_6.IRadio.getService(
+                                         HIDL_SERVICE_NAME[mPhoneId], true));
+                     } catch (NoSuchElementException e) {
+                     }
+@@ -936,9 +954,9 @@ public class RIL extends BaseCommands implements CommandsInterface {
+                 if (serviceProxy.isEmpty()
+                         && mHalVersion.get(service).less(RADIO_HAL_VERSION_2_0)) {
+                     try {
+-                        mHalVersion.put(service, RADIO_HAL_VERSION_1_4);
++                        mHalVersion.put(service, RADIO_HAL_VERSION_1_5);
+                         serviceProxy.setHidl(mHalVersion.get(service),
+-                                android.hardware.radio.V1_4.IRadio.getService(
++                                android.hardware.radio.V1_5.IRadio.getService(
+                                         HIDL_SERVICE_NAME[mPhoneId], true));
+                     } catch (NoSuchElementException e) {
+                     }
+diff --git a/src/java/com/android/internal/telephony/SignalStrengthController.java b/src/java/com/android/internal/telephony/SignalStrengthController.java
+index 52e80dc..c48fba1 100644
+--- a/src/java/com/android/internal/telephony/SignalStrengthController.java
++++ b/src/java/com/android/internal/telephony/SignalStrengthController.java
+@@ -36,8 +36,13 @@ import android.telephony.CellIdentity;
+ import android.telephony.CellIdentityLte;
+ import android.telephony.CellIdentityNr;
+ import android.telephony.CellInfo;
++import android.telephony.CellSignalStrength;
++import android.telephony.CellSignalStrengthCdma;
++import android.telephony.CellSignalStrengthGsm;
+ import android.telephony.CellSignalStrengthLte;
+ import android.telephony.CellSignalStrengthNr;
++import android.telephony.CellSignalStrengthTdscdma;
++import android.telephony.CellSignalStrengthWcdma;
+ import android.telephony.ServiceState;
+ import android.telephony.SignalStrength;
+ import android.telephony.SignalStrengthUpdateRequest;
+@@ -153,6 +158,10 @@ public class SignalStrengthController extends Handler {
+     private final AtomicBoolean mNTNConnected = new AtomicBoolean(false);
+ 
+     public SignalStrengthController(@NonNull Phone phone) {
++        // Avium beyond1q: android.util.Log directly, ERROR level. Rlog.e did not
++        // reach logcat here even though the tag is the same, so this line is the
++        // ground truth for "was this class instantiated at all".
++        android.util.Log.e("SSCtr", "AVIUM ctor entered phone=" + phone);
+         mPhone = phone;
+         mCi = mPhone.mCi;
+ 
+@@ -171,6 +180,28 @@ public class SignalStrengthController extends Handler {
+         }
+ 
+         mPhone.registerForServiceStateChanged(this, EVENT_SERVICE_STATE_CHANGED, null);
++
++        // Avium beyond1q: install the reporting criteria immediately instead of
++        // waiting for EVENT_RADIO_AVAILABLE / EVENT_RIL_CONNECTED.
++        //
++        // On this device those events never arrive: the radio is already
++        // available by the time this controller is constructed, and A16's
++        // CommandsInterface does not replay "available" to a late registrant.
++        // Without the criteria the modem is never told which thresholds to
++        // report, so UNSOL_SIGNAL_STRENGTH never fires and every RAT sits at
++        // RSSI 0x0000 -- the "hollow signal bars" state. A working bugreport
++        // from 2026-11-04 shows the same class logging
++        //   setSignalStrengthReportingCriteria consolidatedSignalThresholdInfos=[...]
++        // hundreds of times; the current build logged it zero times.
++        Rlog.e(TAG, "AVIUM ctor: installing reporting criteria up front");
++        updateReportingCriteria();
++
++        // beyond1q: Samsung's HIDL rild never sends unsolicited signal strength
++        // (see onSignalStrengthResult), and A16 only polls lazily for
++        // opportunistic subscriptions. Kick one poll ourselves shortly after
++        // construction so the first status-bar frame is not empty; the
++        // handler below keeps re-polling while the answer stays empty.
++        sendMessageDelayed(obtainMessage(EVENT_POLL_SIGNAL_STRENGTH), 5000);
+     }
+ 
+     @Override
+@@ -324,9 +355,63 @@ public class SignalStrengthController extends Handler {
+             loge("onSignalStrengthResult() Exception from RIL : " + ar.exception);
+             signalStrength = new SignalStrength();
+         }
++        // beyond1q: Samsung's HIDL@1.4 rild does not implement SIGNAL_STRENGTH
++        // properly - polls come back all-2147483647 or with
++        // RADIO_NOT_AVAILABLE/Invalid-response, and it never sends unsolicited
++        // signal-strength indications (SET_SIGNAL_STRENGTH_REPORTING_CRITERIA
++        // succeeds but nothing follows). The status bar then shows no signal
++        // even though the voice/data domains are IN_SERVICE. The rild DOES
++        // report real measurements inside UNSOL_CELL_INFO_LIST (e.g. LTE
++        // rsrp=-80 level=4), so fall back to the registered cell's signal
++        // strength from the SST-cached CellInfo list when the RIL answer is
++        // empty.
++        if (signalStrength.getCellSignalStrengths().isEmpty()) {
++            SignalStrength fromCellInfo = buildSignalStrengthFromCellInfo();
++            if (fromCellInfo != null) {
++                log("onSignalStrengthResult: RIL signal empty, using CellInfo fallback.");
++                signalStrength = fromCellInfo;
++            } else if (mPhone.getServiceStateTracker() != null
++                    && mPhone.getServiceStateTracker().getServiceState()
++                            .getState() == ServiceState.STATE_IN_SERVICE) {
++                // beyond1q: at boot the first poll runs before UNSOL_CELL_INFO_LIST
++                // has populated the SST cache, so the fallback above finds nothing
++                // and the status bar stays at level 0 until the user toggles
++                // airplane mode (which forces a new poll). Re-poll shortly so the
++                // CellInfo list has time to arrive.
++                log("onSignalStrengthResult: no CellInfo yet, scheduling re-poll.");
++                removeMessages(EVENT_GET_SIGNAL_STRENGTH);
++                sendMessageDelayed(obtainMessage(EVENT_GET_SIGNAL_STRENGTH), 10000);
++            }
++        }
+         updateSignalStrength(signalStrength);
+     }
+ 
++    @Nullable
++    private SignalStrength buildSignalStrengthFromCellInfo() {
++        ServiceStateTracker sst = mPhone.getServiceStateTracker();
++        if (sst == null) return null;
++        List<CellInfo> cellInfoList = sst.getAllCellInfo();
++        if (cellInfoList == null || cellInfoList.isEmpty()) return null;
++        for (CellInfo cellInfo : cellInfoList) {
++            if (!cellInfo.isRegistered()) continue;
++            CellSignalStrength css = cellInfo.getCellSignalStrength();
++            if (css == null || !css.isValid()) continue;
++            if (css instanceof CellSignalStrengthLte) {
++                return new SignalStrength(
++                        new CellSignalStrengthCdma(), new CellSignalStrengthGsm(),
++                        new CellSignalStrengthWcdma(), new CellSignalStrengthTdscdma(),
++                        (CellSignalStrengthLte) css, new CellSignalStrengthNr());
++            }
++            if (css instanceof CellSignalStrengthNr) {
++                return new SignalStrength(
++                        new CellSignalStrengthCdma(), new CellSignalStrengthGsm(),
++                        new CellSignalStrengthWcdma(), new CellSignalStrengthTdscdma(),
++                        new CellSignalStrengthLte(), (CellSignalStrengthNr) css);
++            }
++        }
++        return null;
++    }
++
+     /**
+      * Set {@code mSignalStrength} to the input argument {@code signalStrength}, update its level,
+      * and send signal-strength-changed notification if changed.
+@@ -378,6 +463,19 @@ public class SignalStrengthController extends Handler {
+                 || (curTime - mSignalStrengthUpdatedTime > SIGNAL_STRENGTH_REFRESH_THRESHOLD_IN_MS);
+         if (!isStale) return false;
+ 
++        // beyond1q: poll normal subscriptions as well. Without this, only
++        // opportunistic subs ever trigger a poll and the hollow-bars state
++        // persists forever because the HAL never pushes an update.
++        ServiceStateTracker sstForPoll = mPhone.getServiceStateTracker();
++        if (sstForPoll != null) {
++            ServiceState ssForPoll = sstForPoll.getServiceState();
++            if (ssForPoll != null
++                    && (ssForPoll.getDataRegistrationState() == ServiceState.STATE_IN_SERVICE
++                    || ssForPoll.getState() == ServiceState.STATE_IN_SERVICE)) {
++                return true;
++            }
++        }
++
+         List<SubscriptionInfo> subInfoList = SubscriptionManagerService.getInstance()
+                 .getActiveSubscriptionInfoList(mPhone.getContext().getOpPackageName(),
+                         mPhone.getContext().getAttributionTag(), true/*isForAllProfile*/);
+@@ -606,6 +704,10 @@ public class SignalStrengthController extends Handler {
+ 
+     private void consolidatedAndSetReportingCriteria(
+             @NonNull List<SignalThresholdInfo> signalThresholdInfos) {
++        // Avium beyond1q: ERROR level, always visible. See the note at the
++        // setSignalStrengthReportingCriteria call below.
++        Rlog.e(TAG, "AVIUM consolidatedAndSetReportingCriteria in="
++                + signalThresholdInfos.size());
+         List<SignalThresholdInfo> consolidatedSignalThresholdInfos = new ArrayList<>(
+                 signalThresholdInfos.size());
+         for (SignalThresholdInfo signalThresholdInfo : signalThresholdInfos) {
+@@ -641,6 +743,14 @@ public class SignalStrengthController extends Handler {
+         }
+         mCi.setSignalStrengthReportingCriteria(consolidatedSignalThresholdInfos, null);
+ 
++        // Avium beyond1q: ERROR level so this always reaches logcat. localLog()
++        // is Rlog.d and is compiled out of this build, which made it impossible
++        // to tell whether the criteria were ever sent -- the device had zero
++        // "SSCtr" lines while a working bugreport from 2026-11-04 had hundreds.
++        Rlog.e(TAG, "AVIUM setSignalStrengthReportingCriteria n="
++                + consolidatedSignalThresholdInfos.size() + " "
++                + consolidatedSignalThresholdInfos);
++
+         localLog("setSignalStrengthReportingCriteria consolidatedSignalThresholdInfos="
+                         + consolidatedSignalThresholdInfos);
+     }
+diff --git a/src/java/com/android/internal/telephony/TelephonyComponentFactory.java b/src/java/com/android/internal/telephony/TelephonyComponentFactory.java
+index 66be3d0..dd00fde 100644
+--- a/src/java/com/android/internal/telephony/TelephonyComponentFactory.java
++++ b/src/java/com/android/internal/telephony/TelephonyComponentFactory.java
+@@ -249,8 +249,18 @@ public class TelephonyComponentFactory {
+      * </injection>
+      */
+     public void injectTheComponentFactory(XmlResourceParser parser) {
++        // Avium beyond1q: Rlog.e, not Rlog.d, on purpose. This call decides
++        // whether Samsung's telephony classes get injected, and Rlog.d never
++        // reached logcat on this device -- there was no trace of the method
++        // running at all, so "not called" and "called and failed" were
++        // indistinguishable. android.util.Log.e is used directly rather than
++        // Rlog.e: Rlog routes through a wrapper whose output never appeared
++        // here even at ERROR, and the point of this line is to prove whether
++        // the method runs at all.
++        android.util.Log.e(TAG, "AVIUM injectTheComponentFactory: entered parser="
++                + (parser != null) + " alreadyInjected=" + (mInjectedComponents != null));
+         if (mInjectedComponents != null) {
+-            Rlog.d(TAG, "Already injected.");
++            android.util.Log.e(TAG, "AVIUM Already injected.");
+             return;
+         }
+ 
+@@ -259,8 +269,14 @@ public class TelephonyComponentFactory {
+             mInjectedComponents.parseXml(parser);
+             mInjectedComponents.makeInjectedInstance();
+             boolean injectSuccessful = !TextUtils.isEmpty(mInjectedComponents.getValidatedPaths());
+-            Rlog.d(TAG, "Total components injected: " + (injectSuccessful
+-                    ? mInjectedComponents.mComponentNames.size() : 0));
++            android.util.Log.e(TAG, "AVIUM Total components injected: " + (injectSuccessful
++                    ? mInjectedComponents.mComponentNames.size() : 0)
++                    + " jar=" + mInjectedComponents.mJarPath
++                    + " pkg=" + mInjectedComponents.mPackageName
++                    + " validated=" + mInjectedComponents.getValidatedPaths()
++                    + " instance=" + (mInjectedComponents.mInjectedInstance != null));
++        } else {
++            android.util.Log.e(TAG, "AVIUM injectTheComponentFactory: parser is null");
+         }
+     }
+ 

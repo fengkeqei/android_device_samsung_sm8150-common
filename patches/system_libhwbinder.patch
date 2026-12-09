@@ -1,0 +1,38 @@
+diff --git a/Android.bp b/Android.bp
+index 7500eba..c3080cb 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -108,6 +108,8 @@ cc_library {
+         ":__subpackages__",
+         "//vendor:__subpackages__",
+         "//visibility:any_system_partition",
++        // beyond1q: the SehCameraProvider probe needs hidl_string/hidl_vec.
++        "//device/samsung/beyond1q/sehprobe",
+     ],
+ }
+ 
+@@ -155,3 +157,24 @@ cc_defaults {
+         },
+     },
+ }
++
++// beyond1q: stock vendor blob (older HIDL transport ABI used by Samsung HALs).
++cc_prebuilt_library_shared {
++    name: "libhwbinder",
++    prefer: true,
++    vendor_available: true,
++    export_include_dirs: ["include"],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_libhwbinder/arm64/libhwbinder.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_libhwbinder/arm/libhwbinder.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}

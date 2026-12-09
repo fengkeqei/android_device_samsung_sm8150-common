@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  beyond1q switches for com.android.imsstack (krazey ImsStack fork).
+
+  emergency MMTEL: disabled. The fork asks products to keep it off until the
+  complete emergency/fallback path has been validated; emergency calls still
+  fall back to CS (there is no CS network here, but the RIL path stays as the
+  carrier's own E911/CAPT handling) and enabling it silently changes the
+  selection logic for every normal call setup as well.
+
+  RCS: disabled for bring-up. RCS needs its own provisioning/entitlement chain
+  and the stock CHC CarrierConfig carries no RCS configuration; leaving it on
+  only adds failed registrations to the IMS log while VoLTE is being debugged.
+
+  dedicated bearer QoS: unsupported on this device. The data HAL here is the
+  Samsung HIDL blob wrapped by libradiocompat, whose IData/IDataCall
+  interfaces stop at HIDL 1.5 - there is no IDedicatedBearerListener and no
+  qosSessions in DataCallResponse (grep of libradiocompat finds neither).
+  With the default (true) ImsStack would wait on a precondition that can never
+  be signalled, so calls would stall after the 183; false disables the QoS
+  wait consistently and lets voice ride the default bearer, which is what the
+  carrier's own IMS does when no dedicated bearer is granted.
+-->
+<resources>
+    <bool name="config_imsstack_emergency_mmtel_feature">false</bool>
+    <bool name="config_imsstack_rcs_feature">false</bool>
+    <bool name="config_imsstack_dedicated_bearer_qos_supported">false</bool>
+</resources>

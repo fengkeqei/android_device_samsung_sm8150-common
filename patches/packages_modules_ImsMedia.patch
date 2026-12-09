@@ -1,620 +1,330 @@
-diff --git a/service/Android.bp b/service/Android.bp
-index 416cae3..6b45943 100644
---- a/service/Android.bp
-+++ b/service/Android.bp
-@@ -51,6 +51,7 @@ android_app {
-     ],
-     required: [
-         "libimsmedia",
-+        "privapp-permissions_com.android.telephony.imsmedia",
-     ],
-     dex_preopt: {
-         enabled: false,
-@@ -63,3 +64,11 @@ android_app {
-     certificate: "platform",
-     platform_apis: true,
- }
-+
-+prebuilt_etc {
-+    name: "privapp-permissions_com.android.telephony.imsmedia",
-+    src: "sysconfig/privapp-permissions-com.android.telephony.imsmedia.xml",
-+    sub_dir: "permissions",
-+    filename_from_src: true,
-+    system_ext_specific: true,
-+}
 diff --git a/service/AndroidManifest.xml b/service/AndroidManifest.xml
-index 05f0406..f9cb0ff 100644
+index 05f0406..69b91de 100644
 --- a/service/AndroidManifest.xml
 +++ b/service/AndroidManifest.xml
-@@ -25,6 +25,12 @@
+@@ -25,6 +25,11 @@
        android:label="Permission to bind to ImsMedia"/>
  
    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
-+  <!-- beyond1q: AudioPolicyManager's "client can capture calls" gate silences
-+       capture clients that lack this privilege while a call is in progress.
-+       Without it the VoLTE uplink read all zeros (downlink worked): A15 hit
-+       the same thing and fixed it with this permission plus the privapp
-+       allowlist in sysconfig/ (Round 71, WORKLOG 71y/71z). -->
++  <!-- beyond1q: required to capture during AUDIO_MODE_IN_CALL; without it
++       AudioPolicyService silences the record (see
++       frameworks/av/services/audiopolicy/service/AudioPolicyService.cpp,
++       canCaptureCall requires canBypassConcurrentPolicy). -->
 +  <uses-permission android:name="android.permission.CAPTURE_AUDIO_OUTPUT"/>
    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
    <uses-permission android:name="android.permission.INTERNET"/>
    <uses-permission android:name="android.permission.CAMERA" />
-diff --git a/service/src/com/android/telephony/imsmedia/JNIImsMediaService.java b/service/src/com/android/telephony/imsmedia/JNIImsMediaService.java
-index ee6eb9d..e557de9 100644
---- a/service/src/com/android/telephony/imsmedia/JNIImsMediaService.java
-+++ b/service/src/com/android/telephony/imsmedia/JNIImsMediaService.java
-@@ -103,6 +103,23 @@ public class JNIImsMediaService {
-      */
-     public static native void setLogMode(int logMode, int debugLogMode);
- 
-+    /**
-+     * Set the libimsmedia test mode.
-+     *
-+     * beyond1q: the native side (libimsmediajni.cpp gMethods) registers
-+     * {"setTestMode", "(I)V"} but this Java class never declared it, so
-+     * RegisterNatives failed the lookup and ImsMediaService aborted at every
-+     * start with
-+     *   NoSuchMethodError: no static or non-static method
-+     *   "Lcom/android/telephony/imsmedia/JNIImsMediaService;.setTestMode(I)V"
-+     * leaving the media service crash-looping. ImsStack then hit
-+     *   "Audio openSession response timeout" / openSessionResponse Result=2
-+     * and tore down every outgoing VoLTE call with 487 Request Terminated.
-+     * The native implementation only logs the value ("TODO Implement test
-+     * mode"), so declaring it here is sufficient.
-+     */
-+    public static native void setTestMode(int testMode);
-+
-     /**
-      * Gets intance of JNIImsMediaService for jni interface
-      *
-diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/Android.bp b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/Android.bp
-index 80eed2f..f613b74 100644
---- a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/Android.bp
-+++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/Android.bp
-@@ -46,6 +46,14 @@ cc_library_shared {
-         "libimsmedia_config",
-         "libimsmedia_core",
-         "libimsmedia_protocol",
-+        // beyond1q: the AEC/NS implementation (ImsMediaAec) calls into WebRTC
-+        // AudioProcessing. Static-library dependencies of libimsmedia_audio are
-+        // not propagated to this shared-library link, so the symbols must be
-+        // pulled in here as well (otherwise AudioProcessingBuilder::Create is
-+        // left undefined).
-+        "absl_strings_string_view",
-+        "absl_types_optional",
-+        "webrtc_audio_processing",
-     ],
-     shared_libs: [
-         "framework-permission-aidl-cpp",
-diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/Android.bp b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/Android.bp
-index 252ca0e..7353e0b 100644
---- a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/Android.bp
-+++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/Android.bp
-@@ -41,6 +41,11 @@ cc_library_static {
-     local_include_dirs: [
-         "include",
-     ],
-+    static_libs: [
-+        "absl_strings_string_view",
-+        "absl_types_optional",
-+        "webrtc_audio_processing",
-+    ],
-     shared_libs: [
-         "libaaudio",
-         "libmediandk",
-diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAec.cpp b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAec.cpp
-new file mode 100644
-index 0000000..ad264e7
---- /dev/null
-+++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAec.cpp
-@@ -0,0 +1,215 @@
-+/**
-+ * Copyright (C) 2026 The Android Open Source Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+#include <ImsMediaAec.h>
-+
-+#include <android/log.h>
-+// WebRTC's public headers are not built with this module's -Werror set; in
-+// particular they contain unnamed/unused parameters (array_view.h,
-+// echo_control.h). Silence those categories locally instead of relaxing the
-+// whole module's warning policy.
-+#pragma clang diagnostic push
-+#pragma clang diagnostic ignored "-Wunused-parameter"
-+#include <modules/audio_processing/include/audio_processing.h>
-+#pragma clang diagnostic pop
-+
-+#include <algorithm>
-+#include <cmath>
-+
-+#define AEC_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "ims-aec", __VA_ARGS__)
-+#define AEC_LOGW(...) __android_log_print(ANDROID_LOG_WARN, "ims-aec", __VA_ARGS__)
-+
-+// Near-end voice activity threshold on the raw capture RMS (int16 scale,
-+// 1200 ≈ -28dBFS): above it the local user is speaking and the processed
-+// uplink passes untouched.
-+static constexpr float kNearSpeechRmsThresh = 1200.0f;
-+// Gain applied to the processed uplink while the near end is silent: enough to
-+// break the speakerphone howl loop, small enough to stay invisible for normal
-+// conversation (residual echo only). -34dB: even a strong residual cannot
-+// sustain the loop.
-+static constexpr float kSilenceGain = 0.02f;
-+static constexpr float kNearSpeechGain = 1.0f;
-+
-+ImsMediaAec* ImsMediaAec::GetInstance()
-+{
-+    static ImsMediaAec sInstance;
-+    return &sInstance;
-+}
-+
-+void ImsMediaAec::EnsureInit_l(int32_t sampleRate)
-+{
-+    if (mApm != nullptr)
-+    {
-+        return;
-+    }
-+
-+    mApm = webrtc::AudioProcessingBuilder().Create();
-+    if (mApm == nullptr)
-+    {
-+        AEC_LOGW("[EnsureInit] AudioProcessingBuilder failed");
-+        return;
-+    }
-+
-+    // AEC3 gives far better suppression on mobile loudspeakers than AECM and
-+    // estimates the render/capture delay itself (we always declare 0 ms).
-+    webrtc::AudioProcessing::Config config;
-+    config.echo_canceller.enabled = true;
-+    config.echo_canceller.mobile_mode = false;
-+    config.noise_suppression.enabled = true;
-+    config.high_pass_filter.enabled = true;
-+    mApm->ApplyConfig(config);
-+
-+    mEnabled = true;
-+    AEC_LOGI("[EnsureInit] created APM, AEC3+NS+HPF, rate[%d]", sampleRate);
-+}
-+
-+void ImsMediaAec::FeedFarEnd(
-+        const int16_t* data, int32_t numFrames, int32_t sampleRate, int32_t delayMs)
-+{
-+    if (data == nullptr || numFrames <= 0 || sampleRate <= 0)
-+    {
-+        return;
-+    }
-+
-+    std::lock_guard<std::mutex> lock(mMutex);
-+    EnsureInit_l(sampleRate);
-+    if (mApm == nullptr || !mEnabled)
-+    {
-+        return;
-+    }
-+
-+    mRenderRate = sampleRate;
-+    mDelayMs = delayMs;
-+    // Track far-end loudness (smoothed RMS over processed chunks) for the
-+    // residual suppressor: FeedFarEnd is called for silence frames too, so this
-+    // decays naturally when the far end goes quiet.
-+    const int32_t frame = sampleRate / 100;  // 10 ms of mono samples
-+    if (frame <= 0)
-+    {
-+        return;
-+    }
-+    mFarAcc.insert(mFarAcc.end(), data, data + numFrames);
-+    std::vector<int16_t> scratch(frame);
-+    webrtc::StreamConfig cfg(sampleRate, 1);
-+    while ((int32_t)mFarAcc.size() >= frame)
-+    {
-+        int ret = mApm->ProcessReverseStream(mFarAcc.data(), cfg, cfg, scratch.data());
-+        if (ret != webrtc::AudioProcessing::kNoError)
-+        {
-+            AEC_LOGW("[FeedFarEnd] ProcessReverseStream failed[%d]", ret);
-+            mFarAcc.clear();
-+            return;
-+        }
-+        double acc = 0;
-+        for (int32_t i = 0; i < frame; i++)
-+        {
-+            acc += (double)scratch[i] * scratch[i];
-+        }
-+        const float rms = (float)sqrt(acc / frame);
-+        mFarRms = 0.8f * mFarRms + 0.2f * rms;
-+        mFarAcc.erase(mFarAcc.begin(), mFarAcc.begin() + frame);
-+    }
-+}
-+
-+void ImsMediaAec::ProcessNear(int16_t* data, int32_t numFrames, int32_t sampleRate)
-+{
-+    if (data == nullptr || numFrames <= 0 || sampleRate <= 0)
-+    {
-+        return;
-+    }
-+
-+    std::lock_guard<std::mutex> lock(mMutex);
-+    EnsureInit_l(sampleRate);
-+    if (mApm == nullptr || !mEnabled)
-+    {
-+        return;
-+    }
-+
-+    mCaptureRate = sampleRate;
-+    const int32_t frame = sampleRate / 100;  // 10 ms of mono samples
-+    if (frame <= 0)
-+    {
-+        return;
-+    }
-+
-+    mNearAcc.insert(mNearAcc.end(), data, data + numFrames);
-+    std::vector<int16_t> scratch(frame);
-+    webrtc::StreamConfig cfg(sampleRate, 1);
-+    static uint32_t sTuneLogCounter = 0;
-+    while ((int32_t)mNearAcc.size() >= frame)
-+    {
-+        // Near-end voice activity on the raw capture: while the local user is
-+        // talking the processed audio passes untouched; while they are silent
-+        // any significant remaining energy is echo residual, and attenuating it
-+        // breaks the speakerphone howl loop (mute stops the squeal the same
-+        // way, this only ducks the residual instead of cutting the mic).
-+        double acc = 0;
-+        for (int32_t i = 0; i < frame; i++)
-+        {
-+            const int16_t v = mNearAcc[i];
-+            acc += (double)v * v;
-+        }
-+        const float rawRms = (float)sqrt(acc / frame);
-+        const bool nearSpeaking = rawRms > kNearSpeechRmsThresh;
-+
-+        mApm->set_stream_delay_ms(mDelayMs);
-+        int ret = mApm->ProcessStream(mNearAcc.data(), cfg, cfg, scratch.data());
-+        if (ret != webrtc::AudioProcessing::kNoError)
-+        {
-+            AEC_LOGW("[ProcessNear] ProcessStream failed[%d]", ret);
-+            mNearAcc.clear();
-+            mOutAcc.clear();
-+            return;
-+        }
-+
-+        if (nearSpeaking)
-+        {
-+            mGain = kNearSpeechGain;
-+        }
-+        else
-+        {
-+            mGain += (kSilenceGain - mGain) * 0.7f;  // ~2-3 chunks to full duck
-+        }
-+        if (mGain < 0.999f)
-+        {
-+            for (int32_t i = 0; i < frame; i++)
-+            {
-+                scratch[i] = (int16_t)std::max(-32768,
-+                        std::min(32767, (int)(scratch[i] * mGain)));
-+            }
-+        }
-+        mOutAcc.insert(mOutAcc.end(), scratch.begin(), scratch.end());
-+        mNearAcc.erase(mNearAcc.begin(), mNearAcc.begin() + frame);
-+
-+        if (++sTuneLogCounter >= 500)
-+        {
-+            sTuneLogCounter = 0;
-+            AEC_LOGI("[ProcessNear] rawRms[%.0f] farRms[%.0f] gain[%.2f] delayMs[%d]",
-+                    rawRms, mFarRms, mGain, mDelayMs);
-+        }
-+    }
-+
-+    // Hand back exactly the burst that was passed in; keep any surplus
-+    // processed audio queued for the next burst.
-+    const int32_t out = (int32_t)mOutAcc.size() < numFrames ? (int32_t)mOutAcc.size() : numFrames;
-+    memcpy(data, mOutAcc.data(), out * sizeof(int16_t));
-+    mOutAcc.erase(mOutAcc.begin(), mOutAcc.begin() + out);
-+    if (out < numFrames)
-+    {
-+        // Input lagged (first burst shorter than 10 ms): leave the raw tail.
-+        AEC_LOGW("[ProcessNear] short output out[%d] of[%d]", out, numFrames);
-+    }
-+}
-diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAudioPlayer.cpp b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAudioPlayer.cpp
-index a9539d5..0b0db0e 100644
---- a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAudioPlayer.cpp
-+++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAudioPlayer.cpp
-@@ -28,6 +28,7 @@
- #include <ImsMediaTimer.h>
- #include <ImsMediaAudioUtil.h>
- #include <ImsMediaAudioPlayer.h>
-+#include <ImsMediaAec.h>
- #include <utils/Errors.h>
- 
- #define AAUDIO_STATE_TIMEOUT_NANO (100 * 1000000L)
-@@ -276,6 +277,25 @@ void ImsMediaAudioPlayer::Stop()
-     IMLOGD0("[Stop] exit ");
- }
- 
-+void ImsMediaAudioPlayer::feedAec(const void* data, int32_t numFrames)
-+{
-+    if (mAudioStream == nullptr || data == nullptr || numFrames <= 0 || mSamplingRate <= 0)
-+    {
-+        return;
-+    }
-+    // The far-end reference must be fed before the samples reach the sink. The
-+    // delay hint is how much audio is still buffered ahead in AAudio/HAL.
-+    int32_t delayMs = 0;
-+    const int64_t bufferedFrames = AAudioStream_getFramesWritten(mAudioStream) -
-+            AAudioStream_getFramesRead(mAudioStream);
-+    if (bufferedFrames > 0)
-+    {
-+        delayMs = static_cast<int32_t>(bufferedFrames * 1000 / mSamplingRate);
-+    }
-+    ImsMediaAec::GetInstance()->FeedFarEnd(
-+            reinterpret_cast<const int16_t*>(data), numFrames, mSamplingRate, delayMs);
-+}
-+
- bool ImsMediaAudioPlayer::onDataFrame(uint8_t* buffer, uint32_t size, FrameType /*frameType*/,
-         bool /*hasNextFrame*/, uint8_t /*nextFrameByte*/)
- {
-@@ -307,6 +327,7 @@ bool ImsMediaAudioPlayer::onDataFrame(uint8_t* buffer, uint32_t size, FrameType
-     {
-         memcpy(mBuffer, buffer, (MAX_PCM_SIZE * 2));
-         // call audio write
-+        feedAec(mBuffer, MAX_PCM_SIZE);
-         AAudioStream_write(mAudioStream, mBuffer, MAX_PCM_SIZE, 0);
-     }
-     return false;
-@@ -356,6 +377,7 @@ bool ImsMediaAudioPlayer::decodeAmr(uint8_t* buffer, uint32_t size)
-             {
-                 memcpy(mBuffer, buf, info.size);
-                 // call audio write
-+                feedAec(mBuffer, info.size / 2);
-                 AAudioStream_write(mAudioStream, mBuffer, info.size / 2, 0);
-             }
-         }
-@@ -410,6 +432,7 @@ bool ImsMediaAudioPlayer::decodeEvs(uint8_t* buffer, uint32_t size)
-         mIsFirstFrame = true;
-     }
- 
-+    feedAec(output, (decodeSize / 2));
-     AAudioStream_write(mAudioStream, output, (decodeSize / 2), 0);
-     memset(output, 0, PCM_BUFFER_SIZE);
- 
 diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAudioSource.cpp b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAudioSource.cpp
-index ca8fb44..d19e6dc 100644
+index a6cf536..a8b5dac 100644
 --- a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAudioSource.cpp
 +++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAudioSource.cpp
 @@ -15,6 +15,7 @@
   */
  
  #include <stdio.h>
-+#include <math.h>
++#include <stdlib.h>
  #include <sys/time.h>
  #include <sys/types.h>
  #include <sys/stat.h>
-@@ -24,7 +25,9 @@
- #include <ImsMediaTrace.h>
+@@ -25,6 +26,7 @@
  #include <ImsMediaAudioUtil.h>
  #include <ImsMediaAudioSource.h>
-+#include <ImsMediaAec.h>
  #include <utils/Errors.h>
-+#include <algorithm>
- #include <thread>
++#include <cutils/properties.h>
  
+ #include <chrono>
  #define AAUDIO_STATE_TIMEOUT_NANO (100 * 1000000L)
-@@ -273,11 +276,71 @@ void* ImsMediaAudioSource::run()
+@@ -47,6 +49,7 @@ ImsMediaAudioSource::ImsMediaAudioSource()
+     mCodecType = -1;
+     mMode = 0;
+     mPtime = 0;
++    mTimestampUsec = 0;
+     mSamplingRate = DEFAULT_SAMPLING_RATE;
+     mBufferSize = 0;
+     mEvsBandwidth = kEvsBandwidthNone;
+@@ -313,16 +316,34 @@ void* ImsMediaAudioSource::run()
          if (mAudioStream != nullptr &&
                  AAudioStream_getState(mAudioStream) == AAUDIO_STREAM_STATE_STARTED)
          {
 -            aaudio_result_t readSize = AAudioStream_read(mAudioStream, buffer, mBufferSize, 0);
-+            // beyond1q: PCM_BUFFER_SIZE (640) int16 samples is the size of the
-+            // stack buffer below, but AAudioStream_getFramesPerBurst() is
-+            // whatever the audio HAL advertises and can be larger (1024 on
-+            // this port). AAudioStream_read() takes FRAMES and writes
-+            // frames * 2 bytes, so asking for the raw burst overflowed the
-+            // stack -> __stack_chk_fail:
-+            //   ImsMediaAudioSource::run()+908
-+            //   Abort message: 'stack corruption detected (-fstack-protector)'
-+            // which killed com.android.telephony.imsmedia as soon as call
-+            // audio started (VoLTE media died -> silence in both directions).
-+            // beyond1q: read exactly one packetisation interval (mPtime, 20 ms)
-+            // of audio per loop iteration. The loop then sleeps mPtime, so the
-+            // reader stays in lock-step with real time. Reading the HAL's burst
-+            // size instead (1360 frames -> clamped 640 = 40 ms) made every
-+            // iteration consume twice as much audio as it slept for: the AAudio
-+            // record ring overflowed and dropped 20 ms every cycle, which the
-+            // far end hears as a periodic click ("tsk, tsk, tsk").
-+            int32_t framesToRead = static_cast<int32_t>(mSamplingRate * mPtime / 1000);
-+            if (framesToRead <= 0) {
-+                framesToRead = 320;  // 16 kHz * 20 ms
-+            }
-+            if (framesToRead > PCM_BUFFER_SIZE) {
-+                framesToRead = PCM_BUFFER_SIZE;
-+            }
-+            if (mBufferSize > 0 && framesToRead > static_cast<int32_t>(mBufferSize)) {
-+                framesToRead = static_cast<int32_t>(mBufferSize);
-+            }
-+            aaudio_result_t readSize =
-+                    AAudioStream_read(mAudioStream, buffer, framesToRead, 0);
++            // beyond1q: block for up to one packetization interval so a read
++            // always yields exactly mBufferSize frames; a non-blocking read returned
++            // short chunks (80/240 frames) that the encoder then padded over, leaving
++            // gaps in the uplink stream.
++            aaudio_result_t readSize = AAudioStream_read(mAudioStream, buffer, mBufferSize,
++                    static_cast<int64_t>(mPtime) * 1000000LL);
  
              if (readSize > 0)
              {
-+                // beyond1q: run the in-process echo canceller (WebRTC AEC3 + NS)
-+                // on the captured uplink before encoding. The far-end reference
-+                // is fed from ImsMediaAudioPlayer right before rendering.
-+                ImsMediaAec::GetInstance()->ProcessNear(buffer, (int32_t)readSize, mSamplingRate);
-                 IMLOGD_PACKET1(IM_PACKET_LOG_AUDIO, "[run] nReadSize[%d]", readSize);
-+                // beyond1q debug: log the level of the first 300 captured bursts so
-+                // we can tell whether the encoder receives real voice, silence or
-+                // garbage. Sampling rate/codec are logged at open.
+-                IMLOGD_PACKET1(IM_PACKET_LOG_AUDIO, "[run] nReadSize[%d]", readSize);
+-                const int64_t ptsUsec = ImsMediaTimer::GetTimeInMicroSeconds();
++                // beyond1q diagnostic: prove whether the capture path hands over real
++                // samples or digital silence. peak==0 means the HAL is feeding zeros.
++                int32_t peak = 0;
++                for (aaudio_result_t i = 0; i < readSize; ++i)
 +                {
-+                    static int dbgCount = 0;
-+                    if (dbgCount < 5000)
++                    int32_t s = buffer[i] < 0 ? -static_cast<int32_t>(buffer[i]) : buffer[i];
++                    if (s > peak)
 +                    {
-+                        int64_t sum = 0;
-+                        int32_t vmin = 32767, vmax = -32768;
-+                        int32_t zeros = 0, zrun = 0, maxzrun = 0;
-+                        for (int32_t i = 0; i < readSize; i++)
-+                        {
-+                            int32_t v = buffer[i];
-+                            sum += (int64_t)v * v;
-+                            if (v < vmin) vmin = v;
-+                            if (v > vmax) vmax = v;
-+                            if (v == 0) { zeros++; zrun++;
-+                                if (zrun > maxzrun) maxzrun = zrun; }
-+                            else zrun = 0;
-+                        }
-+                        if (readSize <= 0) { vmin = 0; vmax = 0; }
-+                        int32_t n = readSize > 0 ? readSize : 1;
-+                        int32_t rms = static_cast<int32_t>(sqrt(static_cast<double>(sum) / n));
-+                        IMLOGI6("[run] frames[%d] rms[%d] min[%d] max[%d] zeros[%d] maxzrun[%d]",
-+                                readSize, rms, vmin, vmax, zeros, maxzrun);
-+                        dbgCount++;
++                        peak = s;
 +                    }
 +                }
++                IMLOGI2("[run] nReadSize[%d] peak[%d]", static_cast<int32_t>(readSize), peak);
++                const int64_t ptsUsec = mTimestampUsec;
++                mTimestampUsec += static_cast<int64_t>(readSize) * 1000000LL /
++                        static_cast<int64_t>(mSamplingRate);
                  if (mCodecType == kAudioCodecAmr || mCodecType == kAudioCodecAmrWb)
                  {
-                     queueInputBuffer(buffer, readSize * sizeof(uint16_t));
-@@ -312,8 +375,11 @@ void* ImsMediaAudioSource::run()
- 
-                     if (mCallback != nullptr)
-                     {
--                        mCallback->onDataFrame(
--                                (uint8_t*)buffer, (mBufferSize * 2), ptsUsec, evsFlags);
-+                        // Use the frames actually read (readSize) rather
-+                        // than the burst size: they differ once the read is
-+                        // clamped to PCM_BUFFER_SIZE.
-+                        mCallback->onDataFrame((uint8_t*)buffer,
-+                                readSize * sizeof(uint16_t), ptsUsec, evsFlags);
-                     }
-                     size = 0;
+                     queueInputBuffer(buffer,
+-                            static_cast<uint32_t>(readSize) * sizeof(buffer[0]));
++                            static_cast<uint32_t>(readSize) * sizeof(buffer[0]), ptsUsec);
+                     dequeueOutputBuffer();
                  }
-@@ -370,6 +436,10 @@ void ImsMediaAudioSource::openAudioStream()
-                 "performanceMode[%d]",
-                 AAudioStream_getSampleRate(mAudioStream), mBufferSize,
-                 AAudioStream_getPerformanceMode(mAudioStream));
-+        // beyond1q debug: always-visible summary of the capture format.
-+        IMLOGI4("[openAudioStream] rate[%d] burst[%d] ch[%d] mSamplingRate[%d]",
-+                AAudioStream_getSampleRate(mAudioStream), mBufferSize,
-+                AAudioStream_getChannelCount(mAudioStream), mSamplingRate);
-         // Set the buffer size to the burst size - this will give us the minimum
-         // possible latency
-         AAudioStream_setBufferSizeInFrames(mAudioStream, mBufferSize);
-diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAec.h b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAec.h
-new file mode 100644
-index 0000000..2726b0e
---- /dev/null
-+++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAec.h
-@@ -0,0 +1,78 @@
-+/**
-+ * Copyright (C) 2026 The Android Open Source Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+#ifndef IMSMEDIA_AEC_H_INCLUDED
-+#define IMSMEDIA_AEC_H_INCLUDED
-+
-+#include <cstdint>
-+#include <mutex>
-+#include <vector>
-+
-+#include <api/scoped_refptr.h>
-+
-+namespace webrtc
+                 else if (mCodecType == kAudioCodecEvs)
+@@ -393,7 +414,26 @@ void ImsMediaAudioSource::openAudioStream()
+             return;
+         }
+ 
+-        AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION);
++        // beyond1q: the input preset is a bring-up knob. The Samsung/QTI HAL here
++        // returns all-zero PCM for VOICE_COMMUNICATION while a userspace VoLTE call
++        // holds MODE_IN_CALL, so allow selecting another AAudio input preset at
++        // runtime (4 = VOICE_COMMUNICATION, 3 = VOICE_RECOGNITION, 5 = UNPROCESSED,
++        // 1 = GENERIC) without rebuilding:
++        //     setprop persist.vendor.imsmedia.input_preset 3 && stop/start imsmedia
++        int32_t inputPreset = AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION;
++        char presetProp[PROPERTY_VALUE_MAX] = {0};
++        if (property_get("persist.vendor.imsmedia.input_preset", presetProp, nullptr) > 0)
++        {
++            inputPreset = atoi(presetProp);
++            if (inputPreset < AAUDIO_INPUT_PRESET_GENERIC ||
++                    inputPreset > AAUDIO_INPUT_PRESET_VOICE_PERFORMANCE)
++            {
++                inputPreset = AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION;
++            }
++        }
++        IMLOGI1("[openAudioStream] inputPreset[%d]", inputPreset);
++        AAudioStreamBuilder_setInputPreset(
++                builder, static_cast<aaudio_input_preset_t>(inputPreset));
+         AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_INPUT);
+         AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
+         AAudioStreamBuilder_setChannelCount(builder, 1);
+@@ -442,14 +482,25 @@ void ImsMediaAudioSource::openAudioStream()
+         mBufferSize = 0;
+         return;
+     }
+-    mBufferSize = static_cast<uint32_t>(framesPerBurst);
+-    IMLOGD3("[openAudioStream] samplingRate[%d], framesPerBurst[%d], "
+-            "performanceMode[%d]",
+-            AAudioStream_getSampleRate(mAudioStream), mBufferSize,
+-            AAudioStream_getPerformanceMode(mAudioStream));
+-    // Set the buffer size to the burst size - this will give us the minimum
+-    // possible latency
+-    AAudioStream_setBufferSizeInFrames(mAudioStream, mBufferSize);
++    // The HAL buffer stays at one burst so the ADSP has room to run ahead, but the
++    // read handed to the AMR encoder must be exactly one packetization interval.
++    // AudioRtpPayloadEncoderNode::EncodePayloadAmr() assumes one frame per buffer
++    // (it strips a single ToC byte and derives FT from the remaining length); a
++    // burst-sized read on this device is 1360 frames = 85 ms, so the c2 AMR-WB
++    // encoder returns 4 or 5 frames concatenated (244/305 byte buffers), FT cannot
++    // be derived, and the payload encoder emits CMR+ToC only -- the "no data"
++    // packets seen on the air while the encoder was actually producing audio.
++    uint32_t framesPerPtime = mSamplingRate / 1000 * static_cast<uint32_t>(mPtime);
++    if (framesPerPtime == 0 || framesPerPtime > static_cast<uint32_t>(framesPerBurst))
++    {
++        framesPerPtime = static_cast<uint32_t>(framesPerBurst);
++    }
++    mBufferSize = framesPerPtime;
++    IMLOGI3("[openAudioStream] samplingRate[%d], ptime[%d], readFrames[%d]",
++            static_cast<int32_t>(AAudioStream_getSampleRate(mAudioStream)),
++            static_cast<int32_t>(mPtime), static_cast<int32_t>(mBufferSize));
++    // Buffer size stays at one burst; only the read chunk is reduced to ptime.
++    AAudioStream_setBufferSizeInFrames(mAudioStream, framesPerBurst);
+ }
+ 
+ void ImsMediaAudioSource::restartAudioStream(AAudioStream* disconnectedStream)
+@@ -630,7 +681,8 @@ void ImsMediaAudioSource::stopCodec()
+     }
+ }
+ 
+-void ImsMediaAudioSource::queueInputBuffer(int16_t* buffer, uint32_t size)
++void ImsMediaAudioSource::queueInputBuffer(
++        int16_t* buffer, uint32_t size, int64_t timestampUsec)
+ {
+     if (mCodec == nullptr)
+     {
+@@ -648,8 +700,7 @@ void ImsMediaAudioSource::queueInputBuffer(int16_t* buffer, uint32_t size)
+         {
+             IMLOGE2("[queueInputBuffer] invalid input size[%u], capacity[%zu]", size,
+                     bufferSize);
+-            auto err = AMediaCodec_queueInputBuffer(
+-                    mCodec, index, 0, 0, ImsMediaTimer::GetTimeInMicroSeconds(), 0);
++            auto err = AMediaCodec_queueInputBuffer(mCodec, index, 0, 0, timestampUsec, 0);
+             if (err != AMEDIA_OK)
+             {
+                 IMLOGE1("[queueInputBuffer] Unable to return input buffer - err[%d]", err);
+@@ -658,11 +709,11 @@ void ImsMediaAudioSource::queueInputBuffer(int16_t* buffer, uint32_t size)
+         else
+         {
+             memcpy(inputBuffer, buffer, size);
+-            IMLOGD_PACKET2(IM_PACKET_LOG_AUDIO,
+-                    "[queueInputBuffer] queue input buffer index[%d], size[%d]", index, size);
++            // beyond1q diagnostic: encoder input size actually handed to MediaCodec.
++            IMLOGI2("[queueInputBuffer] index[%d], size[%d]", static_cast<int32_t>(index),
++                    static_cast<int32_t>(size));
+ 
+-            auto err = AMediaCodec_queueInputBuffer(
+-                    mCodec, index, 0, size, ImsMediaTimer::GetTimeInMicroSeconds(), 0);
++            auto err = AMediaCodec_queueInputBuffer(mCodec, index, 0, size, timestampUsec, 0);
+ 
+             if (err != AMEDIA_OK)
+             {
+@@ -670,6 +721,11 @@ void ImsMediaAudioSource::queueInputBuffer(int16_t* buffer, uint32_t size)
+             }
+         }
+     }
++    else
++    {
++        // beyond1q diagnostic: no input buffer available at all.
++        IMLOGI1("[queueInputBuffer] no input buffer[%d]", static_cast<int32_t>(index));
++    }
+ }
+ 
+ void ImsMediaAudioSource::dequeueOutputBuffer()
+@@ -679,9 +735,10 @@ void ImsMediaAudioSource::dequeueOutputBuffer()
+ 
+     if (index >= 0)
+     {
+-        IMLOGD_PACKET5(IM_PACKET_LOG_AUDIO,
+-                "[dequeueOutputBuffer] index[%d], size[%d], offset[%d], time[%ld], flags[%d]",
+-                index, info.size, info.offset, info.presentationTimeUs, info.flags);
++        // beyond1q diagnostic: encoded frame size handed to the RTP encoder node.
++        // 1..2 bytes means the codec produced a DTX "no data" frame.
++        IMLOGI3("[dequeueOutputBuffer] index[%d], size[%d], flags[%d]",
++                static_cast<int32_t>(index), info.size, info.flags);
+ 
+         if (info.size > 0)
+         {
+diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAudioDefine.h b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAudioDefine.h
+index d7a1c59..785c0e8 100644
+--- a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAudioDefine.h
++++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAudioDefine.h
+@@ -18,7 +18,17 @@
+ #define AUDIO_FLINGER_H_INCLUDED
+ 
+ #define VOIP_MAX_VOC_PKT_SIZE 4096
+-#define PCM_BUFFER_SIZE       640
++// 640 was the AOSP-era assumption (80 ms at 8 kHz). Samsung's voice-call
++// capture HAL reports framesPerBurst = 688 for an 8 kHz mono
++// VOICE_COMMUNICATION input, and ImsMediaAudioSource::openAudioStream rejects
++// anything above this value:
++//   E/libimsmedia: [ImsMediaAudioSource.cpp:439] [openAudioStream]
++//                  invalid framesPerBurst[688], capacity[640]
++// That fails the AudioSource node start, which fails the whole audio graph and
++// tears the IMS call down with CODE_MEDIA_INIT_FAILED. 1600 covers 688 at
++// 8 kHz and the ~1376 the same HAL uses for 16 kHz wideband capture, and is
++// the value upstream left commented out on the line below.
++#define PCM_BUFFER_SIZE 1600
+ // #define PCM_BUFFER_SIZE 1600
+ 
+ struct voip_frame_hdr
+diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAudioSource.h b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAudioSource.h
+index 937a16c..047a32a 100644
+--- a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAudioSource.h
++++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAudioSource.h
+@@ -147,7 +147,7 @@ private:
+     void restartAudioStream(AAudioStream* disconnectedStream);
+     bool startCodec();
+     void stopCodec();
+-    void queueInputBuffer(int16_t* buffer, uint32_t size);
++    void queueInputBuffer(int16_t* buffer, uint32_t size, int64_t timestampUsec);
+     void dequeueOutputBuffer();
+     static void audioErrorCallback(AAudioStream* stream, void* userData, aaudio_result_t error);
+ 
+@@ -162,6 +162,12 @@ private:
+     uint32_t mPtime;
+     int32_t mSamplingRate;
+     uint32_t mBufferSize;
++    // beyond1q: sample-clock timestamp. The RTP timestamp must advance by the
++    // number of captured samples, not by wall clock time: the wall clock jumps
++    // whenever the read loop is delayed (route change, AAUDIO reconnect,
++    // scheduling hiccup) and the encoder quantises the resulting deltas to 20 ms,
++    // which leaves audio gaps and makes the far end hear clicks.
++    int64_t mTimestampUsec;
+     kEvsBandwidth mEvsBandwidth;
+     char mEvsbandwidthStr[MAX_EVS_BW_STRLEN];
+     int32_t mEvsBitRate;
+diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/nodes/IAudioSourceNode.cpp b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/nodes/IAudioSourceNode.cpp
+index 980d728..c231540 100644
+--- a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/nodes/IAudioSourceNode.cpp
++++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/nodes/IAudioSourceNode.cpp
+@@ -52,6 +52,18 @@ kBaseNodeId IAudioSourceNode::GetNodeId()
+     return kNodeIdAudioSource;
+ }
+ 
++ImsMediaResult IAudioSourceNode::Start()
 +{
-+class AudioProcessing;
++    IMLOGI0("[Start]");
++
++    if (mNodeState == kNodeStateRunning)
++    {
++        return RESULT_SUCCESS;
++    }
++
++    return ProcessStart();
 +}
 +
-+/**
-+ * Round-72 72-2n: in-process acoustic echo canceller for the userspace IMS
-+ * voice path.
-+ *
-+ * AOSP no longer feeds a far-end (reverse) stream to the pre-processing AEC
-+ * effect (processReverse() has no callers in the A15 effect framework), so the
-+ * software preprocessor attached by AudioPolicyEffects runs without a reference
-+ * and cannot suppress loudspeaker echo. Both directions of the IMS call live in
-+ * this process, so run WebRTC AudioProcessing here: the decoded downlink is fed
-+ * as the far-end reference (FeedFarEnd, right before rendering) and the captured
-+ * uplink is filtered in place through ProcessNear before encoding.
-+ *
-+ * All methods may be called from any thread; the instance serializes access
-+ * internally. Audio is accumulated internally into the ~10 ms frames
-+ * AudioProcessing requires.
-+ */
-+class ImsMediaAec
-+{
-+public:
-+    static ImsMediaAec* GetInstance();
-+
-+    /** Feed decoded downlink PCM (host order int16, mono) as the far-end echo
-+     * reference. Call right before the frames are handed to the audio sink.
-+     * delayMs is the measured latency between this reference point and the
-+     * acoustic output (AAudio/HAL buffering), used as the AEC alignment hint. */
-+    void FeedFarEnd(const int16_t* data, int32_t numFrames, int32_t sampleRate, int32_t delayMs);
-+
-+    /** Filter captured uplink PCM in place before encoding. */
-+    void ProcessNear(int16_t* data, int32_t numFrames, int32_t sampleRate);
-+
-+private:
-+    ImsMediaAec() = default;
-+    void EnsureInit_l(int32_t sampleRate);
-+
-+    std::mutex mMutex;
-+    rtc::scoped_refptr<webrtc::AudioProcessing> mApm;
-+    bool mEnabled = false;
-+    int32_t mCaptureRate = 0;
-+    int32_t mRenderRate = 0;
-+    int32_t mDelayMs = 0;
-+    float mFarRms = 0.0f;  // smoothed far-end loudness (residual suppressor)
-+    float mGain = 1.0f;    // current uplink gain of the residual suppressor
-+    std::vector<int16_t> mFarAcc;
-+    std::vector<int16_t> mNearAcc;
-+    std::vector<int16_t> mOutAcc;
-+};
-+
-+#endif  // IMSMEDIA_AEC_H_INCLUDED
-diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAudioPlayer.h b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAudioPlayer.h
-index cfdf2d3..5123bac 100644
---- a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAudioPlayer.h
-+++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/include/ImsMediaAudioPlayer.h
-@@ -152,6 +152,8 @@ public:
-             uint8_t nextFrameByte);
+ ImsMediaResult IAudioSourceNode::ProcessStart()
+ {
+     IMLOGD2("[ProcessStart] codec[%d], mode[%d]", mCodecType, mCodecMode);
+@@ -196,8 +208,13 @@ void IAudioSourceNode::onDataFrame(uint8_t* buffer, uint32_t size, int64_t times
+ {
+     IMLOGD_PACKET3(IM_PACKET_LOG_AUDIO, "[onDataFrame] size[%zu], TS[%ld], flag[%d]", size,
+             timestamp, flag);
+-    SendDataToRearNode(MEDIASUBTYPE_UNDEFINED, buffer, size, ImsMediaTimer::GetTimeInMilliSeconds(),
+-            !mFirstFrame, 0, MEDIASUBTYPE_UNDEFINED, ImsMediaTimer::GetTimeInMilliSeconds());
++    // beyond1q: timestamp the frame with the capture sample clock, not the wall
++    // clock. RtpEncoderNode turns the delta between consecutive timestamps into
++    // the RTP timestamp, so a wall clock jump (route change, AAUDIO reconnect)
++    // used to leave a gap the far end hears as a click.
++    SendDataToRearNode(MEDIASUBTYPE_UNDEFINED, buffer, size,
++            static_cast<uint32_t>(timestamp / 1000), !mFirstFrame, 0, MEDIASUBTYPE_UNDEFINED,
++            ImsMediaTimer::GetTimeInMilliSeconds());
  
- private:
-+    // beyond1q: feed the downlink to the in-process AEC as the far-end reference.
-+    void feedAec(const void* data, int32_t numFrames);
-     void openAudioStream();
-     void restartAudioStream();
-     static void audioErrorCallback(AAudioStream* stream, void* userData, aaudio_result_t error);
-diff --git a/service/sysconfig/privapp-permissions-com.android.telephony.imsmedia.xml b/service/sysconfig/privapp-permissions-com.android.telephony.imsmedia.xml
-new file mode 100644
-index 0000000..5612544
---- /dev/null
-+++ b/service/sysconfig/privapp-permissions-com.android.telephony.imsmedia.xml
-@@ -0,0 +1,10 @@
-+<?xml version="1.0" encoding="utf-8"?>
-+<!-- beyond1q: privileged permissions for the IMS media service.
-+     CAPTURE_AUDIO_OUTPUT is required so AudioPolicyManager does not silence
-+     the IMS capture client during an active call (VoLTE uplink). Mirrors the
-+     A15 tree (fengkeqei/ImsMedia, Round 71). -->
-+<permissions>
-+    <privapp-permissions package="com.android.telephony.imsmedia">
-+        <permission name="android.permission.CAPTURE_AUDIO_OUTPUT"/>
-+    </privapp-permissions>
-+</permissions>
+     if (!mFirstFrame)
+     {
+diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/include/audio/nodes/IAudioSourceNode.h b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/include/audio/nodes/IAudioSourceNode.h
+index c19a0b4..b65a313 100644
+--- a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/include/audio/nodes/IAudioSourceNode.h
++++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/include/audio/nodes/IAudioSourceNode.h
+@@ -30,6 +30,13 @@ public:
+     IAudioSourceNode(BaseSessionCallback* callback = nullptr);
+     virtual ~IAudioSourceNode();
+     virtual kBaseNodeId GetNodeId();
++    // beyond1q: BaseNode::Start() returns success without starting anything for a
++    // node with IsRunTimeStart()==false, so BaseStreamGraph::startNodes() and
++    // BaseNode::UpdateConfig() (which stops a running node, applies the new
++    // config, then calls Start()) left the microphone closed and the uplink
++    // emitting AMR "no data" frames. IAudioPlayerNode overrides Start() for the
++    // same reason; mirror that here.
++    virtual ImsMediaResult Start();
+     virtual ImsMediaResult ProcessStart();
+     virtual void Stop();
+     virtual bool IsRunTime();
+diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/utils/ImsMediaTrace.cpp b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/utils/ImsMediaTrace.cpp
+index ff0f8c6..fabd2dd 100644
+--- a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/utils/ImsMediaTrace.cpp
++++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/utils/ImsMediaTrace.cpp
+@@ -66,7 +66,11 @@ static uint IM_remove_log = 1;
+     } while (0)
+ #endif
+ 
+-#define IM_IS_DEBUGGABLE() (gLogMode <= kLogEnableDebug && __android_log_is_debuggable())
++// beyond1q: the __android_log_is_debuggable() (ro.debuggable) gate suppressed
++// every IMLOGD / IMLOGD_PACKET line on this product build, which is exactly the
++// data needed to diagnose the one-way VoLTE audio (PCM read size, encoder
++// queue/dequeue, frame callback). Keep the level check only.
++#define IM_IS_DEBUGGABLE() (gLogMode <= kLogEnableDebug)
+ 
+ static uint gLogMode = kLogEnableDebug;
+ static uint gDebugLogMode = 0;

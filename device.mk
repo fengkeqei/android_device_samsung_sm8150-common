@@ -1,6 +1,9 @@
 # Licensed under the Apache License, Version 2.0
 
-DEVICE_PACKAGE_OVERLAYS := $(LOCAL_DIR)/overlay-lineage
+# De-lineage: overlay-lineage only carried RRO overrides for lineage-sdk and
+# the Snap camera app, neither of which exists on an AOSP product. Removed so
+# the tree no longer references vendor/lineage resources.
+# (Would be: DEVICE_PACKAGE_OVERLAYS := $(LOCAL_DIR)/overlay-lineage)
 
 PRODUCT_COPY_FILES += \
     $(call all-copyfiles-in-dir, $(LOCAL_DIR)/overlay/,$(TARGET_COPY_OUT_SYSTEM)/vendor/overlay/)

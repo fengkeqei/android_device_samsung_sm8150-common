@@ -1,0 +1,8 @@
+#!/system/bin/sh
+# Wrapper for the stock TEE keymaster 4.0 service.
+#
+# The AOSP software KeyMint stack and Samsung's TEE keymaster libs share
+# sonames but not the AndroidKeymaster ctor ABI, so the stock set is kept in
+# /vendor/lib64/tee_km and only this process searches it first.
+export LD_LIBRARY_PATH=/vendor/lib64/tee_km
+exec /vendor/bin/hw/android.hardware.keymaster@4.0-service "$@"

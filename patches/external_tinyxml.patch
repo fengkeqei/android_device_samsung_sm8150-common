@@ -1,0 +1,28 @@
+diff --git a/Android.bp b/Android.bp
+index 978d7d1..f0431f2 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -24,3 +24,23 @@ cc_library_shared {
+         "-Werror",
+     ],
+ }
++
++// beyond1q: stock vendor blob (ABI required by the prebuilt Samsung camera HAL).
++cc_prebuilt_library_shared {
++    name: "libtinyxml",
++    prefer: true,
++    vendor: true,
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_libtinyxml/arm64/libtinyxml.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_libtinyxml/arm/libtinyxml.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}

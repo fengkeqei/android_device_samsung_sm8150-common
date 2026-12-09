@@ -1,0 +1,132 @@
+diff --git a/app/src/main/java/moe/reimu/catshare/services/P2pReceiverService.kt b/app/src/main/java/moe/reimu/catshare/services/P2pReceiverService.kt
+index 5f86992..7acb808 100644
+--- a/app/src/main/java/moe/reimu/catshare/services/P2pReceiverService.kt
++++ b/app/src/main/java/moe/reimu/catshare/services/P2pReceiverService.kt
+@@ -17,6 +17,11 @@ import android.net.wifi.p2p.WifiP2pConfig
+ import android.net.wifi.p2p.WifiP2pGroup
+ import android.net.wifi.p2p.WifiP2pInfo
+ import android.net.wifi.p2p.WifiP2pManager
++import android.os.SystemClock
++import java.util.concurrent.TimeoutException
++import java.net.Inet4Address
++import java.net.InetAddress
++import java.net.NetworkInterface
+ import android.os.Build
+ import android.os.Environment
+ import android.os.Handler
+@@ -72,6 +77,7 @@ import moe.reimu.catshare.utils.checkP2pPermissions
+ import moe.reimu.catshare.utils.connectSuspend
+ import moe.reimu.catshare.utils.registerInternalBroadcastReceiver
+ import moe.reimu.catshare.utils.removeGroupSuspend
++import moe.reimu.catshare.utils.requestConnectionInfoSuspend
+ import moe.reimu.catshare.utils.requestGroupInfo
+ import moe.reimu.catshare.utils.sendStatusIgnoreException
+ import okhttp3.ConnectionPool
+@@ -141,6 +147,62 @@ class P2pReceiverService : BaseP2pService() {
+     }
+ 
+ 
++    // 轮询直到成为已连接的 P2P client。A16 上框架（Samsung supplicant HIDL）
++    // 可能物理连上却把建组误判为失败（provisionDiscovery 02:00:...），此时代理的
++    // requestConnectionInfo 恒为 groupFormed=false；因此再加兜底：如果 p2p 接口
++    // 已拿到 IPv4（wpa 已连上、DHCP 成功），直接由该 IP 推出 GO=子网.1（Android
++    // P2P GO 恒为 x.x.x.1）。
++    private suspend fun awaitP2pClientConnected(): InetAddress {
++        val deadline = SystemClock.elapsedRealtime() + 10_000L
++        while (SystemClock.elapsedRealtime() < deadline) {
++            if (p2pFuture.isCompleted) {
++                try {
++                    val info = p2pFuture.getCompleted().first
++                    if (info.groupFormed && !info.isGroupOwner && info.groupOwnerAddress != null) {
++                        return info.groupOwnerAddress
++                    }
++                } catch (_: Throwable) {
++                    // 广播 future 异常/未带 group，继续轮询
++                }
++            }
++            val ci = p2pManager.requestConnectionInfoSuspend(p2pChannel)
++            if (ci != null && ci.groupFormed && !ci.isGroupOwner && ci.groupOwnerAddress != null) {
++                Log.i(TAG, "P2P connected detected via requestConnectionInfo: $ci")
++                return ci.groupOwnerAddress
++            }
++            val go = findP2pGoAddressFromInterface()
++            if (go != null) {
++                Log.i(TAG, "P2P link up (p2p iface has IPv4), fallback GO=$go")
++                return go
++            }
++            delay(400)
++        }
++        throw ExceptionWithMessage(
++            "Timed out after 10000 ms: Waiting for P2P connect",
++            TimeoutException("Waiting for P2P connect"),
++            R.string.error_p2p_failed
++        )
++    }
++
++    private fun findP2pGoAddressFromInterface(): InetAddress? {
++        return try {
++            for (nif in java.util.Collections.list(NetworkInterface.getNetworkInterfaces())) {
++                val name = nif.name ?: continue
++                if (!name.startsWith("p2p")) continue
++                for (addr in java.util.Collections.list(nif.inetAddresses)) {
++                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
++                        val b = addr.address
++                        // Android P2P: GO 固定为同网段 .1（client 为 .x）
++                        return InetAddress.getByAddress(byteArrayOf(b[0], b[1], b[2], 1))
++                    }
++                }
++            }
++            null
++        } catch (_: Throwable) {
++            null
++        }
++    }
++
+     private val currentTaskLock = Object()
+     private var currentJob: Job? = null
+     private var currentTaskId: Int? = null
+@@ -457,11 +519,13 @@ class P2pReceiverService : BaseP2pService() {
+             }
+             p2pManager.connectSuspend(p2pChannel, p2pConfig)
+             try {
+-                val (wifiP2pInfo, wifiP2pGroup) = p2pFuture.awaitWithTimeout(
+-                    Duration.ofSeconds(10), "Waiting for P2P connect", R.string.error_p2p_failed
+-                )
++                // A16: 框架在本 build 上不能可靠地把 groupFormed=true 的
++                // WIFI_P2P_CONNECTION_CHANGED 广播发给 app（实测该广播出现次数=0），
++                // 只监听广播的 p2pFuture 可能永不完成（组其实已连上、client 也拿到了 IP）。
++                // 因此同时轮询 requestConnectionInfo() 作为保底。
++                val goAddress = awaitP2pClientConnected()
+ 
+-                val hostPort = "${wifiP2pInfo.groupOwnerAddress.hostAddress}:${p2pInfo.port}"
++                val hostPort = "${goAddress.hostAddress}:${p2pInfo.port}"
+ 
+                 val sendRequestFuture = CompletableDeferred<JSONObject>()
+                 val statusFuture = CompletableDeferred<Pair<Int, String>>()
+diff --git a/app/src/main/java/moe/reimu/catshare/utils/P2pUtils.kt b/app/src/main/java/moe/reimu/catshare/utils/P2pUtils.kt
+index ebcfbde..a32e4eb 100644
+--- a/app/src/main/java/moe/reimu/catshare/utils/P2pUtils.kt
++++ b/app/src/main/java/moe/reimu/catshare/utils/P2pUtils.kt
+@@ -3,6 +3,7 @@ package moe.reimu.catshare.utils
+ import android.annotation.SuppressLint
+ import android.net.wifi.p2p.WifiP2pConfig
+ import android.net.wifi.p2p.WifiP2pGroup
++import android.net.wifi.p2p.WifiP2pInfo
+ import android.net.wifi.p2p.WifiP2pManager
+ import kotlinx.coroutines.CompletableDeferred
+ import moe.reimu.catshare.R
+@@ -68,4 +69,13 @@ suspend fun WifiP2pManager.connectSuspend(channel: WifiP2pManager.Channel, confi
+     } catch (e: Throwable) {
+         throw ExceptionWithMessage("Failed to connect P2P", e, R.string.error_p2p_failed)
+     }
++}
++
++@SuppressLint("MissingPermission")
++suspend fun WifiP2pManager.requestConnectionInfoSuspend(
++    channel: WifiP2pManager.Channel
++): WifiP2pInfo? {
++    val f = CompletableDeferred<WifiP2pInfo?>()
++    requestConnectionInfo(channel) { f.complete(it) }
++    return f.await()
+ }
+\ No newline at end of file

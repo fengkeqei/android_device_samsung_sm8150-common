@@ -1,0 +1,96 @@
+diff --git a/gralloc/Android.bp b/gralloc/Android.bp
+index 92e0f28..605c833 100644
+--- a/gralloc/Android.bp
++++ b/gralloc/Android.bp
+@@ -20,3 +20,25 @@ cc_library_shared {
+     header_libs: ["display_intf_headers"],
+ }
+ 
++
++// beyond1q: use the stock Samsung/QTI blob. The open-source build differs in
++// the gralloc/camera path and makes the stock CHI camera stack abort with
++// "Invalid Format" when it maps YUV buffer formats.
++cc_prebuilt_library_shared {
++    name: "libgralloc.qti",
++    prefer: true,
++    vendor: true,
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm: {
++            srcs: ["prebuilt32/libgralloc.qti.so"],
++        },
++        android_arm64: {
++            srcs: ["prebuilt64/libgralloc.qti.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}
+diff --git a/libqdmetadata/Android.bp b/libqdmetadata/Android.bp
+index 235fe65..fff7ce8 100644
+--- a/libqdmetadata/Android.bp
++++ b/libqdmetadata/Android.bp
+@@ -19,3 +19,28 @@ cc_library_shared {
+     export_header_lib_headers: ["display_intf_headers"],
+ }
+ 
++
++// beyond1q: use the stock Samsung/QTI blob. The open-source build differs in
++// the gralloc/camera path and makes the stock CHI camera stack abort with
++// "Invalid Format" when it maps YUV buffer formats.
++cc_prebuilt_library_shared {
++    name: "libqdMetaData",
++    prefer: true,
++    vendor: true,
++    // Keep the header export graph of the source module.
++    header_libs: ["libhardware_headers", "display_intf_headers"],
++    export_header_lib_headers: ["display_intf_headers"],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm: {
++            srcs: ["prebuilt32/libqdMetaData.so"],
++        },
++        android_arm64: {
++            srcs: ["prebuilt64/libqdMetaData.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}
+diff --git a/services/config/src/Android.bp b/services/config/src/Android.bp
+index 7ad0dbb..1c4378b 100644
+--- a/services/config/src/Android.bp
++++ b/services/config/src/Android.bp
+@@ -22,3 +22,28 @@ cc_library_shared {
+     export_header_lib_headers: ["display_intf_headers"],
+ }
+ 
++
++// beyond1q: use the stock Samsung/QTI libdisplayconfig.qti blob instead of the
++// open-source implementation. The stock hwcomposer.msmnile.so binary aborts in
++// DisplayConfig::DeviceImpl::~DeviceImpl() when it talks to the AOSP build of
++// this library ("pthread_mutex_destroy called on a destroyed mutex"), which
++// makes SurfaceFlinger restart forever. The blob from the device's own vendor
++// image is ABI-matched to hwcomposer and boots.
++cc_prebuilt_library_shared {
++    name: "libdisplayconfig.qti",
++    prefer: true,
++    vendor: true,
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm: {
++            srcs: ["prebuilt32/libdisplayconfig.qti.so"],
++        },
++        android_arm64: {
++            srcs: ["prebuilt/libdisplayconfig.qti.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}

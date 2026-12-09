@@ -1,0 +1,35 @@
+diff --git a/Android.bp b/Android.bp
+index 961f47f..186a571 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -223,3 +223,30 @@ cc_defaults {
+         misc_undefined: ["integer"],
+     },
+ }
++
++// beyond1q: stock vendor blob (older HIDL transport ABI used by Samsung HALs).
++cc_prebuilt_library_shared {
++    name: "libhidltransport",
++    prefer: true,
++    vendor_available: true,
++    // beyond1q: shadowing the source module drops its exported headers unless
++    // they are repeated here; HIDL users include <hidl/HidlTransportSupport.h>
++    // and friends from these dirs.
++    export_include_dirs: [
++        "base/include",
++        "transport/include",
++    ],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_libhidltransport/arm64/libhidltransport.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_libhidltransport/arm/libhidltransport.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}

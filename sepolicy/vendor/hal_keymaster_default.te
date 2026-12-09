@@ -1,0 +1,8 @@
+# HIDL Keymaster 4.0 (Samsung TEE) runs in hal_keymaster_default, not in the
+# KeyMint domain.  It reads the provisioning key material under
+# /mnt/vendor/efs/DAK (GAK_RSA.private, sgakresultgsi, ...) on every boot and
+# also writes diagnostics through KernelLogger.
+allow hal_keymaster_default mnt_vendor_file:dir search;
+allow hal_keymaster_default prov_efs_file:dir r_dir_perms;
+allow hal_keymaster_default prov_efs_file:file r_file_perms;
+allow hal_keymaster_default kmsg_device:chr_file { getattr open write };

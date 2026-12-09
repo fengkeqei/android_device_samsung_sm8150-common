@@ -7,3 +7,20 @@ ro.factory.factory_binary u:object_r:vendor_default_prop:s0 exact
 # qseecomd enable 标志：tee 域需 set，落到 vendor_default_prop 会被 neverallow 拦，
 # 故给独立类型 qseecomd_prop（规则见 tee_qseecomd.te）
 vendor.sys.qseecomd.enable u:object_r:qseecomd_prop:s0 exact
+
+# rild (u:r:rild:s0) calls property_get() on these while libsec-ril
+# initialises. Being plain setprop properties they default to
+# u:object_r:default_prop:s0, which AOSP 16 now protects with
+#   neverallow base_typeattr_250 default_prop (file (ioctl read write ... open ...))
+# i.e. no domain at all may read it, and there is no way to relax that from a
+# device sepolicy. Relabel them vendor-readable instead (same approach already
+# used for the vaultkeeper props above).
+#
+# Symptom when unreadable (enforcing):
+#   avc: denied { read } comm="MBM" tcontext=u:object_r:default_prop:s0
+#        scontext=u:r:rild:s0 permissive=0  exit=-13
+#   -> MBM (modem bring-up) aborts, releases /dev/drb, and
+#      android.hardware.radio@1.x::IRadio/slot1 is never registered.
+rild.libpath u:object_r:vendor_default_prop:s0 exact
+vendor.rild.libpath u:object_r:vendor_default_prop:s0 exact
+vendor.sec.rild.libpath u:object_r:vendor_default_prop:s0 exact

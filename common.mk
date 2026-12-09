@@ -15,17 +15,18 @@ PRODUCT_TARGET_VNDK_VERSION := 30
 $(call inherit-product, $(SRC_TARGET_DIR)/product/updatable_apex.mk)
 
 # Proprietary blobs
+PRODUCT_SOURCE_ROOT_DIRS += -prebuilts/misc/protobuf_vendorcompat
+PRODUCT_SOURCE_ROOT_DIRS += -kernel/platform
+
 $(call inherit-product-if-exists, vendor/samsung/sm8150-common/sm8150-common-vendor.mk)
 
 # Overlays
+# De-lineage: overlay-lineage dropped (it only overrode lineage-sdk and Snap,
+# both absent on AOSP). The RRO enforce list no longer needs the two exclusions.
 PRODUCT_PACKAGE_OVERLAYS += \
-    $(COMMON_PATH)/overlay \
-    $(COMMON_PATH)/overlay-lineage
+    $(COMMON_PATH)/overlay
 
 PRODUCT_ENFORCE_RRO_TARGETS += *
-PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += \
-    $(COMMON_PATH)/overlay-lineage/lineage-sdk \
-    $(COMMON_PATH)/overlay-lineage/packages/apps/Snap
 
 # Fingerprint: use hardware/samsung's AIDL IFingerprint wrapper instead of the
 # stock HIDL 2.1 service. AOSP 15 can't drive the HIDL HAL correctly (an empty
@@ -38,6 +39,7 @@ PRODUCT_SOONG_NAMESPACES += hardware/samsung
 # prebuilt declared in the vendor/samsung/sm8150-common namespace; that
 # namespace must be visible or soong reports "undefined module".
 PRODUCT_SOONG_NAMESPACES += vendor/samsung/sm8150-common
+PRODUCT_SOONG_NAMESPACES += vendor/samsung/vendor_lib_anchor
 # v129: radio-service.compat removed. It aborts at startup because
 # km_compat-style compat requires HIDL IRadio@1.5+ while Samsung's
 # libril_sem.so only implements up to @1.4 -- restart-storm every boot.
@@ -45,9 +47,22 @@ PRODUCT_SOONG_NAMESPACES += vendor/samsung/sm8150-common
 # re-enable only after building a HIDL->AIDL shim against @1.4.
 PRODUCT_PACKAGES += \
     android.hardware.biometrics.fingerprint-service.samsung \
-    android.hardware.vibrator-service.avium
+    android.hardware.vibrator-service.system
 
-# Avium beyond1q: Samsung's libril_sem.so only reports RADIO_STATE_CHANGED and
+# beyond1q: force the vendor variants of the HIDL interface libraries the
+# Samsung vendor blobs link against.
+#
+# Soong only builds a module when something depends on it. The stub module in
+# device/samsung/sm8150-common/Android.bp carries the dependency edges, but it
+# also has to be installed for Soong to visit it at all: with no consumer it is
+# never built and no vendor variant appears. Listing it here makes the whole
+# shared_libs list compile, which in turn puts the vendor variants into
+# /vendor/lib64 with correct SELinux labels, replacing the post-build copying
+# that inject_vendor_hidl_libs.sh used to do.
+PRODUCT_PACKAGES += \
+    beyond1q_vendor_hidl_deps
+
+# Uwu beyond1q: Samsung's libril_sem.so only reports RADIO_STATE_CHANGED and
 # its OEM notifications through an ISehBridge indication that a client process
 # must register (RIL_RegisterSehBridge). Without that client the rild logs
 #     BuildUnsolicited: IPC message 20. truncated.
@@ -58,28 +73,85 @@ PRODUCT_PACKAGES += \
 # signal, no registration, no LTE and no VoLTE.
 # hardware/samsung's sehradiomanager is exactly that client; its rc marks the
 # service disabled and starts it from on property:sys.boot_completed=1.
+# beyond1q: replaced stock rild + sehradiomanager + the AOSP compat bridge with
+# the OSS AIDL radio HAL (hardware/samsung/aidl/radio). It loads libsec-ril-impl
+# (patched libsec-ril, DT_NEEDED libril_sem -> libril-samsung) and supersedes
+# rild/libril_sem/sehradiomanager entirely.
 PRODUCT_PACKAGES += \
-    sehradiomanager
+    android.hardware.radio-service.samsung \
+    libsec-ril-impl
 
-# IMS stack: REMOVED 2026-11-20 (temporarily, for an A/B experiment).
+# IMS stack: the open-source krazey stack, re-enabled (2026-11-23).
 #
-# The open-source stack (krazey/ImsStack + ImsMedia fork) is not part of the
-# stock platform and was suspected of interfering with modem network
-# acquisition. Disabling the three packages at runtime
+# It was commented out on 2026-11-20 for an A/B experiment that turned out to
+# prove nothing: disabling the three packages at runtime
 # (pm disable com.android.imsstack / .telephony.imsmedia / .imsserviceentitlement)
-# did NOT change the symptom: modem still reported
+# did not change the modem symptom
 #   SetDataRteRegStatus: [PS] ... lte reg [0] ... RSSI level = 0x0000
-# so the stack is not the cause. This block is kept commented out only so the
-# experiment is reproducible; re-enable by uncommenting.
+# so the stack was not the cause of the network-acquisition failure. That failure
+# was the missing OMC tree plus the RAT bitmask conversion, both fixed since.
 #
-# $(call inherit-product, packages/modules/ImsMedia/imsmedia.mk)
-# $(call inherit-product, packages/apps/CarrierSettings/carrier_settings.mk)
-# PRODUCT_PACKAGES += \
-#     ImsStack \
-#     Iwlan \
-#     QualifiedNetworksService
+# Leaving it out has its own cost: with no ImsService in the image there is
+# nothing to register with the carrier, so VoLTE cannot come up at all --
+# `dumpsys telephony.registry` shows no IMS registration and the 4636 VoLTE
+# toggle never lights up.
 #
-# $(call soong_config_set_bool,imsstack_namespace,use_android16_telephony_compat,true)
+# Layout (see .repo/local_manifests/beyond1q.xml):
+#   packages/modules/ImsStack        krazey/ImsStack, branch main
+#   packages/modules/ImsMedia        krazey/ImsMedia, branch main (cb1dd74)
+#   packages/apps/CarrierSettings    krazey/CarrierSettings, branch main
+#
+# ImsMedia must be the fork's main, not the AOSP A16 snapshot: ImsStack main is
+# based on android17-release and its video path calls ImsVideoSession
+# .requestRtpReceptionStats/.adjustDelay, VideoConfig.Builder
+# .setCodecProfileLevelString and ImsMediaManager.ImsMediaManagerCallback, none
+# of which exist in android-16.0.0_r4. The fork's README states the pairing
+# explicitly ("use the matching Android 17 ImsMedia API even on an Android 16
+# product; the compatibility option adapts telephony APIs, not the media
+# interface").
+#
+# use_android16_telephony_compat swaps in the Android 16 flavoured
+# DomainSelectionEmergencyModeMonitor; upstream ImsStack is based on
+# android17-release and that flag is the supported way to run it on an A16
+# product.
+$(call inherit-product, packages/modules/ImsMedia/imsmedia.mk)
+$(call inherit-product, packages/apps/CarrierSettings/carrier_settings.mk)
+PRODUCT_PACKAGES += \
+    ImsStack \
+    ImsStackOverlay \
+    Iwlan \
+    QualifiedNetworksService
+
+$(call soong_config_set_bool,imsstack_namespace,use_android16_telephony_compat,true)
+
+# ImsMediaService must be allowed to capture during AUDIO_MODE_IN_CALL.
+# AudioPolicyService silences any record client that lacks
+# CAPTURE_AUDIO_OUTPUT while the platform is in call mode, which turned
+# the VoLTE uplink into all-zero PCM (AMR-WB "no data" on the air).
+PRODUCT_COPY_FILES += \
+    device/samsung/sm8150-common/privapp-permissions/privapp-permissions-com.android.telephony.imsmedia.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/privapp-permissions-com.android.telephony.imsmedia.xml
+
+# (KernelSU modules/ksu_stages removed: uwu in-tree kernel has no KSU)
+
+# APN list. This has to be added by the product, not inherited: build/make/
+# target/product/full_base_telephony.mk only copies device/sample/etc/
+# apns-full-conf.xml to system/etc/apns-conf.xml when
+#     ifeq ($(or $(LINEAGE_BUILD),$(CUSTOM_BUILD)),)
+# i.e. for plain AOSP builds. uwuAOSP defines CUSTOM_BUILD (config/version.mk),
+# so that copy is skipped. The image had no apns-conf.xml at all and the device
+# only still had APNs because TelephonyProvider keeps the rows it seeded into
+# /data/misc/telephony at first boot -- a data wipe would have left it with no
+# APN, i.e. no mobile data and no IMS PDN.
+#
+# vendor/apn builds the merged list (upstream plus the per-country overrides,
+# CN.xml included) and installs it to /product/etc/apns-conf.xml as a
+# product_specific prebuilt; TelephonyProvider prefers that over /system/etc
+# and re-reads it when the checksum changes, so this also refreshes an existing
+# database on the next boot. Do NOT also add a PRODUCT_COPY_FILES rule to the
+# same destination: Soong already emits an install rule for it and kati aborts
+# with "overriding commands for target .../system/product/etc/apns-conf.xml".
+PRODUCT_PACKAGES += \
+    apns-conf.xml
 
 # Advertise FEATURE_FINGERPRINT now that a working HAL is present.
 PRODUCT_COPY_FILES += \
@@ -134,8 +206,7 @@ PRODUCT_PACKAGES += \
 PRODUCT_COPY_FILES += \
     $(COMMON_PATH)/debug_fod.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/debug_fod.rc \
     $(COMMON_PATH)/fingerprint_fw_aliases.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/fingerprint_fw_aliases.rc \
-    $(COMMON_PATH)/fp_fw_alias.sh:$(TARGET_COPY_OUT_VENDOR)/bin/fp_fw_alias.sh \
-    $(COMMON_PATH)/fix_vk_keydata.sh:$(TARGET_COPY_OUT_VENDOR)/bin/fix_vk_keydata.sh
+    $(COMMON_PATH)/fp_fw_alias.sh:$(TARGET_COPY_OUT_VENDOR)/bin/fp_fw_alias.sh
 
 # Display/GPU bring-up configs (hand-written, not in the stock dump).
 # NOTE: the display VINTF fragments (composer-qti-display, mapper-impl-qti-display,
@@ -145,13 +216,23 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     $(COMMON_PATH)/configs/vulkan/icd.d/adreno_icd.aarch64.json:$(TARGET_COPY_OUT_VENDOR)/etc/vulkan/icd.d/adreno_icd.aarch64.json
 
-# Wi-Fi hotspot (AOSP AIDL hostapd; Samsung ships no hostapd HAL service blob,
-# only a stale HIDL manifest fragment. Without this the AP fails with
-# "Cannot find android.hardware.wifi.hostapd.IHostapd/default in VINTF")
+# Wi-Fi hotspot: Samsung's stock hostapd blob (HIDL IHostapd 1.0-1.2 +
+# ISehHostapd 3.0), selected the same way the supplicant is: the framework's
+# HostapdHal falls back to HostapdHalHidlImp when no AIDL hostapd instance is
+# declared in VINTF.
+#
+# The AOSP AIDL hostapd cannot bring up 802.11ax on this driver: nl80211
+# advertises no HE AP capabilities, so hostapd's getGeneration() falls back to
+# 11n and SoftApInfo reports wifiStandard=4 even when the generated
+# hostapd_wlan0.conf contains ieee80211ax=1. Samsung's fork forces 11ax
+# through its bcmdhd path ("succeeded to enable 11ax mode for softap"), which
+# is how stock OneUI serves a Wi-Fi 6 hotspot.
 PRODUCT_PACKAGES += \
     hostapd \
     hostapd_cli \
-    android.hardware.wifi.hostapd.xml
+    samsung_hostapd \
+    samsung_hostapd_rc \
+    samsung_vintf_hostapd_hidl
 
 # v126: Wi-Fi HAL service. The Samsung android.hardware.wifi@1.0-service HIDL
 # blob (proprietary-files.txt, DISABLE_DEPS) aborts 120 ms into start():
@@ -183,19 +264,50 @@ PRODUCT_PACKAGES += \
 #   LOCAL_INIT_RC=aidl/android.hardware.wifi.supplicant-service.rc
 # so selecting the module brings both the /vendor/bin/hw/wpa_supplicant
 # binary and the AIDL ISupplicant service definition.
-# v132bw41c: use the SYSTEM wpa_supplicant_avium twin instead of the vendor
+# v132bw41c: use the SYSTEM wpa_supplicant_uwu twin instead of the vendor
 # wpa_supplicant. The AIDL ISupplicant service must register on /dev/binder
 # (no vendor-AIDL bridge on this bp4a base); a vendor-domain wpa_supplicant
 # registers on vndbinder and system_server never sees it.
+#
+# Round 80: the AIDL uwu supplicant is gone again. On this BCM4375 firmware
+# it never established TX AMPDU/Block-Ack on 2.4GHz (91% of frames retried,
+# ~10Mbps), while Samsung's stock supplicant drives the same driver/firmware
+# correctly (129.8Mbps down, 82.2Mbps up, 24 retries). The framework falls
+# back to the HIDL ISupplicant implementation when the AIDL service is not
+# declared, so the stock blob (HIDL 1.0-1.3 + ISehSupplicant 3.0/3.1) is now
+# the only supplicant. See wpa_supplicant/ and the Android.bp modules.
 PRODUCT_PACKAGES += \
     android.hardware.wifi-service \
     android.hardware.wifi.supplicant-V5-ndk \
-    wpa_supplicant_avium \
-    wpa_supplicant.conf
+    wpa_supplicant.conf \
+    samsung_wpa_supplicant \
+    libskdup_shim \
+    samsung_wpa_supplicant_rc \
+    samsung_vintf_wifi_supplicant_hidl
 
-# System-domain wpa_supplicant rc (registers ISupplicant on /dev/binder).
-PRODUCT_COPY_FILES += \
-    $(COMMON_PATH)/wifi_supplicant_avium.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/wifi_supplicant_avium.rc
+# Round 81: the stock supplicant blob links the HIDL 1.1/1.2/1.3 interface
+# libs, and its DT_NEEDED chain pulls android.system.wifi.keystore@1.0 through
+# libkeystore-wifi-hidl.so. Listing them as shared_libs on
+# samsung_wpa_supplicant only *builds* the vendor variants; without an explicit
+# PRODUCT_PACKAGES entry they are never installed into vendor.img and the HAL
+# dies at startup with
+#   CANNOT LINK EXECUTABLE "/vendor/bin/hw/wpa_supplicant_samsung":
+#   library "android.system.wifi.keystore@1.0.so" not found
+#   (needed by /vendor/lib64/libkeystore-wifi-hidl.so)
+# leaving android.hardware.wifi.supplicant@1.0::ISupplicant/default
+# unregistered, which is what turned WLAN off on the 12-04 image.
+PRODUCT_PACKAGES += \
+    android.hardware.wifi.supplicant@1.1 \
+    android.hardware.wifi.supplicant@1.2 \
+    android.hardware.wifi.supplicant@1.3 \
+    android.system.wifi.keystore@1.0
+
+# Camera diagnostics: query ISehCameraProvider::sehGetCameraIdList().
+PRODUCT_PACKAGES += sehcamids
+
+# IMS radio HAL declaration (system VINTF fragment). Required for the radio
+# compat bridge's IRadioIms slice; see radio_ims_framework.xml.
+PRODUCT_PACKAGES += samsung_vintf_radio_ims_framework
 
 # v129: Bluetooth HAL — bluetooth_hal backend, NOT the AOSP emulator one.
 #
@@ -266,8 +378,13 @@ PRODUCT_COPY_FILES += \
 # node, wired up by this device's Samsung vibrator driver) and to .../intensity
 # for setAmplitude. The stock implementation only kept a software timer and
 # never touched hardware.
-PRODUCT_PACKAGES += \
-    android.hardware.vibrator-service.example
+# Uwu beyond1q: the AOSP example vibrator HAL is packaged by the default
+# hardware/interfaces product config. It registers the same IVibrator/default
+# instance as the uwu service and wins the race at boot, so the framework
+# ends up talking to the software-timer implementation (100 ms primitives,
+# fixed amplitude) instead of the sysfs backend.
+# PRODUCT_PACKAGES += \
+#     android.hardware.vibrator-service.example
 
 # v127: sensor HAL (auto-rotation, accelerometer, gyro, proximity, ...).
 #
@@ -300,8 +417,8 @@ PRODUCT_PACKAGES += \
 # apex copy registers on vndbinder, audioserver never sees it, AudioPolicyService
 # never registers -> listAudioPorts -32 -> bluetooth A2DP retry loop.
 PRODUCT_PACKAGES += \
-    android.hardware.audio.service-aidl.avium \
-    android.hardware.audio.effect.service-aidl.avium \
+    android.hardware.audio.service-aidl.system \
+    android.hardware.audio.effect.service-aidl.system \
     android.hardware.bluetooth.audio.vintf.xml
 
 # v127: Bluetooth controller firmware. Same gap as the Wi-Fi firmware
@@ -413,16 +530,16 @@ PRODUCT_PACKAGES += \
 # SIGSEGV（ASN1_ITEM 数据布局跨版本断裂，无法 shim）。本模块同时提供
 # ISharedSecret/gatekeeper。注意它是 nonsecure（口令处理不进 TEE），
 # bring-up 可接受；后续若解出 mdfpp ABI 可回切。
-# Avium beyond1q: the com.android.hardware.gatekeeper.nonsecure APEX is NOT
+# Uwu beyond1q: the com.android.hardware.gatekeeper.nonsecure APEX is NOT
 # installed. Its binary cannot load the Samsung MDFPP TEE gatekeeper (APEX
 # linker namespace permits only /apex/<self>, /system, /system_ext, so
 # /vendor/lib64/hw/gatekeeper.default.so is unreachable). The software fallback
 # then mints non-TEE HATs and fingerprint enrollment always fails with
-# "BAuth_Hat_OP fail rv : 28". avium.gatekeeper-service.vendor installs the same
+# "BAuth_Hat_OP fail rv : 28". android.hardware.gatekeeper-service.vendor installs the same
 # source to /vendor/bin/hw, where the vendor namespace can reach the patched TEE
 # module, and provides the only IGatekeeper/default definition.
 # PRODUCT_PACKAGES += com.android.hardware.gatekeeper.nonsecure
-PRODUCT_PACKAGES += avium.gatekeeper-service.vendor
+PRODUCT_PACKAGES += android.hardware.gatekeeper-service.vendor
 
 # v125: keymaster@4.0 must be the AOSP *software* service, not the Samsung
 # TEE blob.
@@ -456,23 +573,55 @@ PRODUCT_PACKAGES += avium.gatekeeper-service.vendor
 #
 # The service binary name collides with the Samsung blob. The blob is still
 # packaged by the generated vendor.mk, so the AOSP build lands under a
-# different stem (see Android.bp) and romfix.rc points the rc at it.
-PRODUCT_PACKAGES += \
-    android.hardware.keymaster@4.0-service_aosp
+# 2026-11-27: back to the stock TEE keymaster service. The AOSP software
+# service cannot run against the A12 libkeymaster4 that TEE injection installs
+# (missing AndroidKeymaster(KeymasterContext*, size_t)); the stock binary does.
+# Its old registration failure was the missing /firmware -> /vendor/firmware_mnt
+# rootfs symlink, now created at build time (create_root_structure.mk).
+#
+# Do NOT add a PRODUCT_PACKAGES entry for the service: the blob module in
+# vendor/samsung/sm8150-common is already installed at
+# /vendor/bin/hw/android.hardware.keymaster@4.0-service (adding a second
+# module with the same stem makes kati fail with "overriding commands for
+# target"). The only build-side change needed was the rc file, which now execs
+# that stock binary.
 
-# Keystore2 (A16) only talks KeyMint AIDL. The system-domain bridge
-# android.hardware.security.keymint-service.avium (added below, v132bs3)
-# registers IKeyMintDevice/ISecureClock/ISharedSecret on /dev/binder and is the
-# one keystore2 must use.
+
+# Keystore2 (A16) only talks KeyMint AIDL. The service now ships in the VENDOR
+# partition (device/samsung/sm8150-common/keymint/Android.bp) using the
+# platform-built ELF so it registers on /dev/binder; a vendor: true source
+# build would link vendor libbinder, default to /dev/vndbinder and be invisible
+# to keystore2. The old system-domain module is no longer installed -- init
+# parses every file in /system/etc/init regardless of extension, so leaving its
+# rc installed created two definitions of uwu.keymint-default.
 #
 # Do NOT ship android.hardware.security.keymint-service. The AIDL declarations
 # now live in DEVICE_MANIFEST_FILE (manifest_stock_backfill.xml), so the vendor
 # module is redundant. Its vintf fragments (keymint/sharedsecret/secureclock
 # -service.xml) would conflict with the merged manifest.xml at runtime
 # ("Conflicting FqInstance ISharedSecret/default") and make VINTF parsing fail,
-# which aborts the avium keymint service and crashes keystore2.
+# which aborts the uwu keymint service and crashes keystore2.
 #PRODUCT_PACKAGES += \
 #    android.hardware.security.keymint-service
+
+# KeyMint in /vendor: just the prebuilt binary + init rc. Its shared libs are
+# NOT copied here: Soong already installs the vendor variants of libkeymint,
+# lib_android_keymaster_keymint_utils, android.hardware.security.rkp-V3-ndk
+# (and their deps) into /vendor/lib64 for the keymaster/identity HIDL stack.
+# PRODUCT_COPY_FILES to the same paths caused kati "overriding commands for
+# target .../vendor/lib64/libkeymint.so" and aborted the build.
+PRODUCT_PACKAGES += \
+    samsung_keymint_vendor
+
+# ---- /system/etc/passwd + group (tethering) ----
+# These are NOT shipped from the device tree: build/make/tools/fs_config/
+# fs_config_generator.py now emits the core Android AIDs (uid < 2000, e.g.
+# dns_tether) when generating the SYSTEM partition's passwd/group. Without
+# them netd's dnsmasq dies with "unknown user or group: dns_tether", tether
+# DNS setup fails with EREMOTEIO and the soft AP is torn down right after it
+# starts. Overriding passwd_system/group_system from here cannot work: the
+# product inherits base_system.mk after device makefiles are evaluated, so
+# filter-out ran too early and kati then rejected the duplicate install rule.
 
 # Hwcomposer: the vendor 2.4 service exits immediately, so use the AOSP 2.1
 # service which drives the legacy hwcomposer.msmnile.so via libhwc2on1adapter.
@@ -530,25 +679,25 @@ PRODUCT_PACKAGES += \
     libprotobuf-cpp-full-3.9.1-vendorcompat
 
 PRODUCT_PACKAGES += \
-    android.hardware.power-service.avium
+    android.hardware.power-service.system
 
-# Avium v132al: LightsService blocks the system_server boot thread on
+# Uwu v132al: LightsService blocks the system_server boot thread on
 # waitForDeclaredService(ILights/default) against the SYSTEM servicemanager;
 # the vendor lineage light registers on vndSM (no bridge in this bp4a).
 PRODUCT_PACKAGES += \
-    android.hardware.light-service.lineage.avium
+    android.hardware.light-service.system
 
-# Avium v132bw: system-domain health so BatteryService's waitForService(IHealth)
+# Uwu v132bw: system-domain health so BatteryService's waitForService(IHealth)
 # resolves (same bridge gap; see hardware/interfaces/health/aidl/default).
 PRODUCT_PACKAGES += \
-    android.hardware.health-service.avium \
-    android.hardware.health-service.avium.xml
+    android.hardware.health-service.system \
+    android.hardware.health-service.xml
 
-# Avium v132bs3: system-domain keymint (+sharedsecret+secureclock) so
-# LockSettingsService's waitForDeclaredService resolves. See the .avium
-# module in hardware/interfaces/security/keymint/aidl/default/Android.bp.
-PRODUCT_PACKAGES += \
-    android.hardware.security.keymint-service.avium
+# Uwu v132bs3: the .uwu source module is the platform-built ELF that the
+# vendor prebuilt (samsung_keymint_vendor above) is copied from. It is NOT
+# installed any more: only the /vendor copy may exist, otherwise init starts
+# two uwu.keymint-default services. Rebuild it manually to refresh the
+# prebuilt (see keymint/Android.bp).
 
 PRODUCT_PACKAGES += \
     android.hardware.camera.common@1.0 \
@@ -666,17 +815,15 @@ PRODUCT_PACKAGES += \
 # from post-fs-data, and logcatd reading "-b all" is the slow reader that
 # makes logd emit 13k+ "Skipping entries from slow reader" lines per boot,
 # which evicts the entire early boot window from the kmsg ring buffer.
-# usbdbg.sh writes the USB state to /data instead (see romfix.rc).
+# The USB state snapshots were debug-only and have been removed.
 
-# Consolidated bring-up fixes (metadata tmpfs, adb composition, backlight,
-# GPU firmware labels). See BUILD_NOTES.md v114.
+# Device-specific init rules (metadata tmpfs, USB composition, HAL service
+# ordering, KernelSU stage runner). Standard /vendor/etc/init fragment: init
+# parses every *.rc in that directory.
 PRODUCT_COPY_FILES += \
-    $(COMMON_PATH)/romfix.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/romfix.rc
+    $(COMMON_PATH)/init.beyond1q.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.beyond1q.rc
 
-# USB/adb state snapshots to /data (survives the flooded kmsg ring buffer).
-PRODUCT_COPY_FILES += \
-    $(COMMON_PATH)/usbdbg.sh:$(TARGET_COPY_OUT_VENDOR)/bin/usbdbg.sh \
-    $(COMMON_PATH)/storage_fix.sh:$(TARGET_COPY_OUT_VENDOR)/bin/storage_fix.sh
+# (storage_fix.sh removed: vold/MediaProvider natively mount emulated storage on this build)
 
 # Restores the vendor files that proprietary-files.txt lists but the stale
 # generated makefiles (vendor/samsung/sm8150-common/{Android.bp,vendor.mk},
@@ -792,11 +939,57 @@ PRODUCT_COPY_FILES += \
 #     EffectConfig::stringToProcessingType does not know. An unknown type
 #     makes registerFailure() fire and the entire config load abort.
 #
-# device/samsung/sm8150-common/audio_effects/audio_effects_config.xml is the
-# Samsung config with that block removed (AEC still applies to the standard
-# voice_communication stream), installed under the name the HAL reads.
+# device/samsung/sm8150-common/audio_effects/audio_effects_config.xml was that
+# patched Samsung config. It is kept in the tree for reference only: see the
+# v14x block below, the AIDL HAL cannot load those legacy libraries at all.
+# v14x: the AIDL effect HAL cannot load the legacy effect libraries.
+#
+# Android 16's audio effect HAL (android.hardware.audio.effect.IFactory) only
+# instantiates AIDL effect implementations (lib*sw / lib*bundleaidl, loaded
+# from /odm|/vendor|/system/lib64/soundfx) and, for pre/post processing, also
+# reads audio_effects_config.xml. The Samsung/JUCE-era libraries the stock
+# config names (libbundlewrapper.so, libswdap.so, libmysound.so, ...) implement
+# the old effect_handle_t API, so every processor query fails with
+#   AHAL_EffectFactory: queryProcessing: getDescriptorFailed
+# and the system ends up with "0 Effect Chains" -- no equalizer, bass boost,
+# virtualizer, reverb, visualizer or AEC anywhere, even though the effect HAL
+# itself runs.
+#
+# Installing the AIDL effect implementations and pointing the HAL at AOSP's
+# AIDL config restores those effects. Samsung SoundAlive/Dolby (libswdap.so,
+# libmysound.so, libaudiosaplus_sec.so) have no AIDL implementation in this
+# tree and stay unavailable; the legacy config is kept in the tree as
+# audio_effects/audio_effects_config.xml for reference.
+PRODUCT_PACKAGES += \
+    libaecsw \
+    libagc1sw \
+    libagc2sw \
+    libbassboostsw \
+    libdownmixsw \
+    libdynamicsprocessingsw \
+    libenvreverbsw \
+    libequalizersw \
+    liberasersw \
+    libextensioneffect \
+    libhapticgeneratorsw \
+    libloudnessenhancersw \
+    libnssw \
+    libpresetreverbsw \
+    libspatializersw \
+    libvirtualizersw \
+    libvisualizersw \
+    libvolumesw \
+    libbundleaidl \
+    libreverbaidl \
+    libpreprocessingaidl \
+    libdownmixaidl \
+    libdynamicsprocessingaidl \
+    libhapticgeneratoraidl \
+    libloudnessenhanceraidl \
+    libvisualizeraidl
+
 PRODUCT_COPY_FILES += \
-    $(AUDIO_CFG)/audio_effects/audio_effects_config.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_effects_config.xml
+    hardware/interfaces/audio/aidl/default/audio_effects_config.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_effects_config.xml
 
 # v128: AIDL radio compatibility service.
 #
@@ -817,7 +1010,7 @@ PRODUCT_COPY_FILES += \
 # republishes as the AIDL IRadio{,Modem,SIM,Data,Network,Messaging,...}/slot1-2
 # the A16 telephony stack requires (VoLTE prerequisite).
 #
-# Use the .avium instance, not the upstream module name. Two reasons:
+# Use the .uwu instance, not the upstream module name. Two reasons:
 #   1. The upstream cc_binary ships radio-compat.xml, which declares
 #      IRadioConfig/default - an instance our device manifest
 #      (manifest_stock_backfill.xml) already declares. Two manifests claiming
@@ -831,7 +1024,7 @@ PRODUCT_COPY_FILES += \
 #   2. The upstream service.cpp asks for V1_5::IRadio::getService(), but
 #      Samsung's rild only registers up to @1.4, so it returns null and the
 #      upstream CHECK() aborts the process (4 exits -> download mode).
-# The .avium module carries the V1_4 binding, the null-safe publication and a
+# The .uwu module carries the V1_4 binding, the null-safe publication and a
 # fragment that declares nothing (the device manifest has the full set).
 # 2026-11-20: re-enabled after the boot-blocker was found to be unrelated.
 # The images that failed to boot were built with a bare
@@ -846,10 +1039,10 @@ PRODUCT_COPY_FILES += \
 # Verified 2026-11-20: the same tree built through build_detached.sh boots to
 # sys.boot_completed=1 with every core service running, so the bridge itself is
 # not implicated. ALWAYS build flashable images with build_detached.sh.
-PRODUCT_PACKAGES += \
-    android.hardware.radio-service.compat.avium
+# beyond1q: AOSP HIDL->AIDL radio compat bridge retired in favour of the OSS AIDL
+# radio HAL (see the sehradiomanager replacement above).
 
-# Avium v132bt: system_server heap 512m -> 768m. A16 server footprint fills the
+# Uwu v132bt: system_server heap 512m -> 768m. A16 server footprint fills the
 # 512m ceiling within ~3 min of boot_completed on this build (Dalvik Heap grows
 # ~3 MB/s, ActivityManager thread OOM-kills the server every cycle, so SystemUI
 # never survives long enough to draw the launcher). Raised ceiling buys the boot
@@ -857,9 +1050,36 @@ PRODUCT_PACKAGES += \
 PRODUCT_PROPERTY_OVERRIDES += \
     dalvik.vm.systemserverheapsize=768m
 
+# Bluetooth: AOSP16 GD stack + Samsung bluetooth@1.0 HAL/firmware. During SMP
+# pairing the GD HCI layer sends USER_CONFIRMATION_REQUEST_REPLY(0x042c); the
+# 1.0 HAL/firmware answers slower than GD's default 5s debug-wait, so GD calls
+# abort_after_time_out() -> com.android.bluetooth crashes -> pairing fails.
+# Raising both HCI timeouts to 15s (verified on device: pairing then succeeds)
+# is the fix. Written to /vendor/build.prop so `m vendorimage` ships it.
+PRODUCT_VENDOR_PROPERTIES += \
+    bluetooth.hci.timeout_milliseconds=15000 \
+    bluetooth.hci.restart_timeout_milliseconds=15000
+
 # v132fix: a launchable camera app. The board's camera HAL enumerates 4 devices
 # (verified: ADD device 0-3 after boot) but the image shipped no default camera
 # app (only the GCam fishfood stub, which has no LAUNCHER activity), so tapping
 # the camera icon opened nothing. Camera2 is in the tree (packages/apps/Camera2).
 PRODUCT_PACKAGES += \
     Camera2
+
+# Audio effects. The blob makefile installs audio_effects.conf and
+# audio_effects_sec.xml but not audio_effects.xml, which is the file
+# AudioFlinger actually reads since Android 10. Without it the framework comes
+# up with "0 Effect Chains": no equalizer, bass boost, virtualizer, reverb,
+# visualizer or AEC for any app. The libraries below are referenced by the
+# stock audio_effects.xml and exist in the blob tree but were not in the
+# install list either (libvolumelisten.so is absent from the stock firmware
+# itself; AudioFlinger skips that entry).
+PRODUCT_COPY_FILES += \
+    vendor/samsung/sm8150-common/proprietary/vendor/etc/audio_effects.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_effects.xml \
+    vendor/samsung/sm8150-common/proprietary/vendor/lib64/soundfx/libqcomvoiceprocessing.so:$(TARGET_COPY_OUT_VENDOR)/lib64/soundfx/libqcomvoiceprocessing.so \
+    vendor/samsung/sm8150-common/proprietary/vendor/lib64/soundfx/libqcompostprocbundle.so:$(TARGET_COPY_OUT_VENDOR)/lib64/soundfx/libqcompostprocbundle.so \
+    vendor/samsung/sm8150-common/proprietary/vendor/lib64/soundfx/libqcomvisualizer.so:$(TARGET_COPY_OUT_VENDOR)/lib64/soundfx/libqcomvisualizer.so \
+    vendor/samsung/sm8150-common/proprietary/vendor/lib/soundfx/libqcomvoiceprocessing.so:$(TARGET_COPY_OUT_VENDOR)/lib/soundfx/libqcomvoiceprocessing.so \
+    vendor/samsung/sm8150-common/proprietary/vendor/lib/soundfx/libqcompostprocbundle.so:$(TARGET_COPY_OUT_VENDOR)/lib/soundfx/libqcompostprocbundle.so \
+    vendor/samsung/sm8150-common/proprietary/vendor/lib/soundfx/libqcomvisualizer.so:$(TARGET_COPY_OUT_VENDOR)/lib/soundfx/libqcomvisualizer.so

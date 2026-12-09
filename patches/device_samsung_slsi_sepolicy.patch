@@ -42,7 +42,7 @@ index ea20ad7..131a76f 100644
  ### NPU
  /dev/vertex10                                u:object_r:npu_device:s0
 diff --git a/common/vendor/genfs_contexts b/common/vendor/genfs_contexts
-index 5023cf7..758798d 100644
+index 5023cf7..bcb65b3 100644
 --- a/common/vendor/genfs_contexts
 +++ b/common/vendor/genfs_contexts
 @@ -19,7 +19,6 @@ genfscon sysfs /class/sec/sensors                                         u:obje
@@ -66,7 +66,7 @@ index 5023cf7..758798d 100644
  genfscon sysfs /wifi/mac_addr                                             u:object_r:sysfs_wifi_writable:s0
  genfscon sysfs /wifi/memdump                                              u:object_r:sysfs_wifi_writable:s0
 +
-+# Avium v132bw12: samsung battery sysfs under the soc bus node (health HAL reads
++# Uwu v132bw12: samsung battery sysfs under the soc bus node (health HAL reads
 +# it via the coredomain hal_health_server; AOSP grants r_dir_file on sysfs_batteryinfo).
 +genfscon sysfs /devices/platform/soc/soc:battery(/.*)?                    u:object_r:sysfs_batteryinfo:s0
 diff --git a/common/vendor/hal_tetheroffload_default.te b/common/vendor/hal_tetheroffload_default.te

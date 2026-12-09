@@ -1,0 +1,14 @@
+# beyond1q: Samsung MDFPP TEE gatekeeper needs to create /data/vendor/gatekeeper
+# during first verify. The AOSP hal_gatekeeper_default policy only covers
+# gatekeeper_vendor_data_file (a plat-private type this vendor domain cannot
+# name), and /data/vendor is vendor_data_file owned by root:root 0771, so the
+# HAL's mkdir() of the parent fails with EACCES (DrmLibFs: "mkdir
+# (/data/vendor/gatekeeper) fails errno 13", every unlock dies with
+# "gatekeeperd: verify transaction failed").
+#
+# Grant only what mkdir/rmdir of the parent needs. Once the directory exists,
+# vold's restorecon pass relabels it to gatekeeper_vendor_data_file and the
+# HAL's access to its contents is covered by the AOSP plat rules for the
+# hal_gatekeeper domain.
+allow hal_gatekeeper_default vendor_data_file:dir { search write add_name };
+allow hal_gatekeeper_default vendor_data_file:dir { relabelto relabelfrom };

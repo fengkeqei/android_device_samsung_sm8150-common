@@ -1,5 +1,35 @@
+diff --git a/framework/java/android/bluetooth/BluetoothHeadset.java b/framework/java/android/bluetooth/BluetoothHeadset.java
+index d875bfd..b32ba5a 100644
+--- a/framework/java/android/bluetooth/BluetoothHeadset.java
++++ b/framework/java/android/bluetooth/BluetoothHeadset.java
+@@ -1297,4 +1297,25 @@ public final class BluetoothHeadset implements BluetoothProfile {
+     private static void log(String msg) {
+         Log.d(TAG, msg);
+     }
++    /**
++     * @hide beyond1q Samsung compatibility.
++     * @deprecated Samsung-only API, kept only for the stock camera APK.
++     */
++    @Deprecated
++    @android.annotation.SuppressLint({
++            "AndroidFrameworkBluetoothPermission", "AndroidFrameworkRequiresPermission"})
++    public int semGetHeadsetSetting(BluetoothDevice device, int setting) {
++        return 0;
++    }
++
++    /**
++     * @hide beyond1q Samsung compatibility.
++     * @deprecated Samsung-only API, kept only for the stock camera APK.
++     */
++    @Deprecated
++    @android.annotation.SuppressLint({
++            "AndroidFrameworkBluetoothPermission", "AndroidFrameworkRequiresPermission"})
++    public BluetoothDevice semGetHighPriorityDevice() {
++        return null;
++    }
+ }
 diff --git a/system/stack/btm/btm_sco_hfp_hal.cc b/system/stack/btm/btm_sco_hfp_hal.cc
-index c2c7239dd3..ab42eac374 100644
+index c2c7239..ab42eac 100644
 --- a/system/stack/btm/btm_sco_hfp_hal.cc
 +++ b/system/stack/btm/btm_sco_hfp_hal.cc
 @@ -30,7 +30,23 @@ void init() {

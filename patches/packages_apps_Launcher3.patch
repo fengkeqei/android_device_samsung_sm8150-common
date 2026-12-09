@@ -1,0 +1,105 @@
+diff --git a/src/com/android/launcher3/LauncherPrefs.kt b/src/com/android/launcher3/LauncherPrefs.kt
+index 8b6e1cf..dfce5b1 100644
+--- a/src/com/android/launcher3/LauncherPrefs.kt
++++ b/src/com/android/launcher3/LauncherPrefs.kt
+@@ -18,6 +18,7 @@ package com.android.launcher3
+ import android.content.Context
+ import android.content.Context.MODE_PRIVATE
+ import android.content.SharedPreferences
++import android.os.UserManager
+ import androidx.annotation.VisibleForTesting
+ import com.android.launcher3.GridType.Companion.GRID_TYPE_ANY
+ import com.android.launcher3.InvariantDeviceProfile.GRID_NAME_PREFS_KEY
+@@ -56,10 +57,23 @@ constructor(@ApplicationContext private val encryptedContext: Context) {
+ 
+     open protected fun getSharedPrefs(item: Item): SharedPreferences =
+         item.run {
+-            if (encryptionType == EncryptionType.DEVICE_PROTECTED) deviceProtectedSharedPrefs
+-            else encryptedContext.getSharedPreferences(sharedPrefFile, MODE_PRIVATE)
++            // beyond1q: the taskbar/quickstep TouchInteractionService can be
++            // created before user 0 is unlocked (Launcher3 is partially
++            // direct-boot aware) and DeviceProfile reads prefs from here during
++            // that window. Touching credential-encrypted storage before unlock
++            // throws IllegalStateException and kills the service, so fall back
++            // to device-protected storage while locked (only defaults / the
++            // previous boot's device prefs are read then).
++            if (encryptionType == EncryptionType.DEVICE_PROTECTED || !isUserUnlocked()) {
++                deviceProtectedSharedPrefs
++            } else {
++                encryptedContext.getSharedPreferences(sharedPrefFile, MODE_PRIVATE)
++            }
+         }
+ 
++    private fun isUserUnlocked(): Boolean =
++        encryptedContext.getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
++
+     @Deprecated("Don't use shared preferences directly. Use other LauncherPref methods.")
+     val backedUpPrefs: SharedPreferences
+         get() = getSharedPrefs(GRID_NAME)
+diff --git a/src/com/android/launcher3/dagger/SettingsModule.kt b/src/com/android/launcher3/dagger/SettingsModule.kt
+index f57c939..5138098 100644
+--- a/src/com/android/launcher3/dagger/SettingsModule.kt
++++ b/src/com/android/launcher3/dagger/SettingsModule.kt
+@@ -18,6 +18,7 @@ package com.android.launcher3.dagger
+ 
+ import android.net.Uri
+ import android.provider.Settings
++import com.android.launcher3.util.SettingsCache.ALL_APPS_THEMED_ICONS_URI
+ import com.android.launcher3.util.SettingsCache.NOTIFICATION_BADGING_URI
+ import dagger.Module
+ import dagger.Provides
+@@ -41,4 +42,15 @@ class SettingsModule {
+     @Named("SETTINGS_ENABLED_BY_DEFAULT")
+     fun provideNavigationBarHintDefaults(): Uri =
+         Settings.Secure.getUriFor(NAVIGATION_BAR_HINT)
++
++    // Avium beyond1q: workspace and app drawer must render icons the same way.
++    // Themed (monochrome) icons used to apply only on the workspace, so every
++    // icon in the drawer (including the Settings app icon) stayed colourful and
++    // square while the home screen showed the round themed ones. Default the
++    // hidden secure setting to enabled; an explicit user toggle in Launcher
++    // settings still wins because it stores 0/1.
++    @Provides
++    @IntoSet
++    @Named("SETTINGS_ENABLED_BY_DEFAULT")
++    fun provideAllAppsThemedIconsDefault(): Uri = ALL_APPS_THEMED_ICONS_URI
+ }
+diff --git a/src/com/android/launcher3/dragndrop/LauncherDragController.java b/src/com/android/launcher3/dragndrop/LauncherDragController.java
+index bcab675..05c1346 100644
+--- a/src/com/android/launcher3/dragndrop/LauncherDragController.java
++++ b/src/com/android/launcher3/dragndrop/LauncherDragController.java
+@@ -178,7 +178,7 @@ public class LauncherDragController extends DragController<Launcher> {
+             dragView.setDragRegion(new Rect(dragRegion));
+         }
+ 
+-        mActivity.getDragLayer().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
++        mActivity.getDragLayer().performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+         dragView.show(mLastTouch.x, mLastTouch.y);
+         mDistanceSinceScroll = 0;
+ 
+diff --git a/src/com/android/launcher3/secondarydisplay/SecondaryDragController.java b/src/com/android/launcher3/secondarydisplay/SecondaryDragController.java
+index 79b25a4..e7ecb5c 100644
+--- a/src/com/android/launcher3/secondarydisplay/SecondaryDragController.java
++++ b/src/com/android/launcher3/secondarydisplay/SecondaryDragController.java
+@@ -127,7 +127,7 @@ public class SecondaryDragController extends DragController<SecondaryDisplayLaun
+             dragView.setDragRegion(new Rect(dragRegion));
+         }
+ 
+-        mActivity.getDragLayer().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
++        mActivity.getDragLayer().performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+         dragView.show(mLastTouch.x, mLastTouch.y);
+         mDistanceSinceScroll = 0;
+ 
+diff --git a/src/com/android/launcher3/touch/WorkspaceTouchListener.java b/src/com/android/launcher3/touch/WorkspaceTouchListener.java
+index 5974fcf..f43c76a 100644
+--- a/src/com/android/launcher3/touch/WorkspaceTouchListener.java
++++ b/src/com/android/launcher3/touch/WorkspaceTouchListener.java
+@@ -210,7 +210,7 @@ public class WorkspaceTouchListener extends GestureDetector.SimpleOnGestureListe
+                 mLongPressState = STATE_PENDING_PARENT_INFORM;
+                 mWorkspace.getParent().requestDisallowInterceptTouchEvent(true);
+ 
+-                mWorkspace.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS,
++                mWorkspace.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK,
+                         HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
+                 mLauncher.getStatsLogManager().logger().log(LAUNCHER_WORKSPACE_LONGPRESS);
+                 mLauncher.showDefaultOptions(mTouchDownPoint.x, mTouchDownPoint.y);

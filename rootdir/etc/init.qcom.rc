@@ -1063,6 +1063,15 @@ service qfp-daemon /vendor/bin/qfp-daemon
 on post-fs-data
     mkdir /dev/.secure_storage 0711 system system
     mkdir /data/vendor/secure_storage 0711 system system
+    # Gatekeeper (android.hardware.gatekeeper-service.vendor) keeps its
+    # anti-brute-force throttling record in /data/vendor/gatekeeper. The stock
+    # @1.0-service.rc that used to pre-create it is not the service this build
+    # runs, so on a freshly formatted /data the directory is missing and the
+    # parent (/data/vendor) is root:root 0771 -> gatekeeperd (system) hits
+    #   DrmLibFs: mkdir(/data/vendor/gatekeeper) fails errno 13
+    # every verify fails ("verify transaction failed"), the PIN is rejected and
+    # TWRP cannot decrypt either. Create it here so `m vendorimage` ships it.
+    mkdir /data/vendor/gatekeeper 0770 system system
     setprop vendor.sys.qseecomd.enable true
     # Start directly as well: property triggers can lag the class-start of the
     # camera provider, which needs SSD auth or it enumerates zero devices.

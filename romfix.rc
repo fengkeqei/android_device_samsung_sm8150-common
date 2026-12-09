@@ -31,7 +31,6 @@ on early-fs
     mkdir /metadata/gsi 0771 root system
     mkdir /metadata/aconfig 0775 root system
     mkdir /metadata/apex 0700 root system
-    mkdir /metadata/avium 0770 system system
     restorecon_recursive /metadata
 
 # ---- 2. adb composition ----
@@ -58,6 +57,11 @@ on boot
     setprop persist.sys.usb.config adb
     setprop sys.usb.configfs 1
     setprop sys.usb.config adb
+    # Stock Samsung camera: Util.enableMdnieCameraMode() skips the mDNIe
+    # content-mode call only when this property is "true". Without it the app
+    # looks up a "mDNIe" system service and NPEs in onResume, since AOSP has
+    # no SemMdnieManager service registered.
+    setprop sys.mdniecontrolservice.mscon true
 
 # ---- 3. GPU firmware labels ----
 # firmware_mnt is a vfat mount and 4.14 has no context= support, so all
@@ -78,7 +82,9 @@ on post-fs-data
 
 on property:sys.boot_completed=1
     write /sys/class/backlight/panel0-backlight/brightness 30000
-    write /sys/class/timed_output/vibrator/enable 300
+    # Uwu beyond1q: no boot vibration. The 300 ms pulse fired on every boot and
+    # was reported as an unexpected haptic.
+    # write /sys/class/timed_output/vibrator/enable 300
 
 # ---- 5. USB/adb state capture (v116) ----
 # The kmsg ring buffer is flooded by logd's "Skipping entries from slow
@@ -271,15 +277,22 @@ on property:sys.boot_completed=1
 # ended in download mode during v132bm/bn). We stop the service on the
 # restarting edge, before the 4-exit threshold can be reached: the counter
 # resets and the storm fuse is removed WITHOUT disabling anything that
-# works. Baseband bring-up (why the blob returns 255) is a separate
-# investigation; until then this guard costs nothing because a
-# crash-looping ril provides no telephony anyway.
-# NOTE: property triggers match LITERALLY; the real props are
-# init.svc.ril-daemon / init.svc.ril-daemon1 (hyphens, not underscores).
-on property:init.svc.ril-daemon=restarting
-    stop ril-daemon
-on property:init.svc.ril-daemon1=restarting
-    stop ril-daemon1
+# works.
+#
+# v140: DISABLED. The 255 storm turned out to be the missing OMC tree, not a
+# broken blob: with /product/omc installed (see device/samsung/beyond1q/omc/)
+# libsec-ril loads its carrier feature table and both rild instances stay up
+# for many minutes. More importantly this guard was actively destructive --
+# any deliberate `ctl.restart ril-daemon` (e.g. after installing OMC, after
+# changing a persist.radio.* property) hit the restarting edge and left slot1
+# dead, which is exactly the state that produced
+#   E RILClient: Connect_RILD: Connecting failed. Connection refused(111)
+# and the every-3s QMI_NAS_RESET loop. If the storm ever returns, re-enable
+# this section; it costs nothing today because ril no longer 255s.
+#on property:init.svc.ril-daemon=restarting
+#    stop ril-daemon
+#on property:init.svc.ril-daemon1=restarting
+#    stop ril-daemon1
 
 
 # ---- 12. emulated storage auto-mount (v132fix) ----
@@ -303,8 +316,20 @@ on property:init.svc.ril-daemon1=restarting
 # MediaProvider is a Java process (no init service name to key on), so use a
 # timed retry: first attempt right at boot_completed, then a few seconds later
 # once its VolumeCache is fully initialised. Mounting is idempotent.
+# Run storage_fix as an init service, NOT `exec`. `exec` is synchronous: the
+# script starts with `sleep 30`, so the whole boot_completed action queue
+# (every later `on property:sys.boot_completed=1` block in this file) sat
+# blocked for the full ~90 s the script needs. That starved the VaultKeeper
+# stop, the rear-flash chown and the KernelSU boot-completed stage.
+service storage_fix /vendor/bin/storage_fix.sh
+    class main
+    user root
+    group system
+    oneshot
+    disabled
+
 on property:sys.boot_completed=1
-    exec - root system -- /vendor/bin/storage_fix.sh
+    start storage_fix
 
 # v136: keep USB in configfs mode from the very start of second stage.
 #
@@ -316,7 +341,7 @@ on property:sys.boot_completed=1
 on post-fs-data
     setprop sys.usb.configfs 1
 
-# Avium beyond1q: fix the rear flash node ownership from the vendor domain.
+# Uwu beyond1q: fix the rear flash node ownership from the vendor domain.
 #
 # The s2mpb02 probe creates /sys/devices/virtual/camera/flash/rear_flash after
 # "on boot", so the stock chown in init.qcom.rc races and loses. The node stays
@@ -334,7 +359,7 @@ on property:sys.boot_completed=1
     chown system system /sys/devices/virtual/camera/flash/rear_flash
     chmod 0666 /sys/devices/virtual/camera/flash/rear_flash
 
-# Avium beyond1q: fix VK (VaultKeeper) key data ownership.
+# Uwu beyond1q: fix VK (VaultKeeper) key data ownership.
 #
 # /keydata/misc and /keyrefuge/misc hold the VK ID blobs, but the hashed
 # subdirectories come up as root:root 0700 while vaultkeeperd runs as `system`:
@@ -351,7 +376,45 @@ on post-fs-data
     chown system system /keyrefuge/misc
     exec - root root -- /system/bin/sh /vendor/bin/fix_vk_keydata.sh
 
-# Avium beyond1q: seed the vendor radio properties that /vendor/build.prop
+# Uwu beyond1q: stop the VaultKeeper restart loop.
+#
+# The chown above is not enough: the VaultKeeper TA (vaultkee) answers
+# INITIALIZE with -10032 (0xFFFFD8D0) on this unit, so vaultkeeperd prints
+# "There is no VK ID" / "VaultKeeper service preparation is failed" and exits.
+# The service is not `oneshot`, so init restarts it every few seconds and each
+# restart reloads the QSEE app: permanent log/CPU churn with no remaining
+# consumer (VK never becomes usable; gatekeeper and fingerprint no longer
+# depend on it). Give the first instance the post-fs-data window, then stop it
+# for the rest of the boot.
+on property:sys.boot_completed=1
+    stop vaultkeeper
+
+# Uwu beyond1q: run the KernelSU userspace stages.
+#
+# KernelSU main normally delivers these three commands by appending its own
+# lines to /system/etc/init/hw/init.rc: the kernel patches init.rc read()/
+# fstat() through sys_call_table and reports a longer st_size. That dispatcher
+# is not installed on this 4.14 kernel (no __arm64_sys_* wrappers), so init.rc
+# is read unmodified and ksud never runs: modules can be installed into the
+# module image, but post-fs-data.sh / service.sh never execute and system/
+# files are never mounted. Drive the stages from this vendor rc instead.
+#
+# SELinux is permissive on this ROM, so the stock `exec` context is enough.
+# The exit codes and ksud output are collected by /vendor/bin/ksu_stages.sh;
+# init expands `$name` inside commands and rejects `$?`, so the redirection
+# cannot live in this file. The log is /data/local/tmp/ksud_stages.log.
+on post-fs-data
+    exec - root root -- /system/bin/sh /vendor/bin/ksu_stages.sh post-fs-data
+
+# services launches the modules' service.sh; run it at `on boot` so it does not
+# queue behind sys.boot_completed (that trigger can arrive minutes late here).
+on boot
+    exec - root root -- /system/bin/sh /vendor/bin/ksu_stages.sh services
+
+on property:sys.boot_completed=1
+    exec - root root -- /system/bin/sh /vendor/bin/ksu_stages.sh boot-completed
+
+# Uwu beyond1q: seed the vendor radio properties that /vendor/build.prop
 # cannot deliver.
 #
 # The stock firmware sets persist.vendor.radio.atfwd.start=true and
@@ -372,3 +435,24 @@ on early-init
     setprop persist.vendor.radio.atfwd.start true
     setprop persist.vendor.radio.enableadvancedscan true
     setprop persist.radio.silent-reset 2
+
+# 2026-11-27: DSDS slot 1 (rild -c 2) comes up before the second modem stack
+# is ready. It receives RADIO_POWER and answers REGISTRATION_STATE, but the
+# stack stays NOT_REG_OR_SEARCHING forever (gsm.operator.numeric keeps slot 1
+# empty, mSignalStrength all-unknown). Restarting ril-daemon1 once the modem is
+# up fixes it: CMCC then registers (IN_SERVICE, 46000) and stays registered.
+# A manual `setprop ctl.restart ril-daemon1` on the live device reproduced the
+# fix, and this trigger was verified across a full reboot.
+# 2026-11-27 v2: restarting ril-daemon1 kills the HIDL radio service it
+# exposes; the AOSP radio compat HAL links to its death and exits
+# (hidl-utils.cpp LOG(FATAL) "One of the linked HALs died"), which used to
+# leave the status bar with hollow signal bars. Stop the compat service first,
+# restart rild2 so the CMCC stack initialises, then bring compat back: both
+# slots end up IN_SERVICE and the compat HAL rebinds cleanly.
+# 2026-11-28: the restart sequence BELOW was removed. Verified on device:
+# without it slot 1 registers by itself ~30 s after boot and both SIMs stay
+# IN_SERVICE for minutes; with it the radio compat HAL dies and slot 1 does not
+# come back. Keep the trigger disabled unless a future rild2 regression needs
+# it again.
+#on property:sys.boot_completed=1
+#    exec - root root -- /system/bin/sh -c "sleep 6; setprop ctl.stop vendor.radio-compat-uwu; setprop ctl.restart ril-daemon1; sleep 8; setprop ctl.start vendor.radio-compat-uwu"

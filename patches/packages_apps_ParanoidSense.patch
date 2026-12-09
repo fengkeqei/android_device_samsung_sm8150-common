@@ -1,0 +1,17 @@
+diff --git a/overlay/res/values/config.xml b/overlay/res/values/config.xml
+index 2602fe6..4e49e89 100644
+--- a/overlay/res/values/config.xml
++++ b/overlay/res/values/config.xml
+@@ -23,6 +23,10 @@
+     <!-- Whether to show the "less secure" info section on the face enroll intro screen -->
+     <bool name="config_face_intro_show_less_secure">true</bool>
+     
+-    <!-- Whether to show the "require eyes" info section on the face enroll intro screen -->
+-    <bool name="config_face_intro_show_require_eyes">false</bool>
++    <!-- Whether to show the "require eyes" info section on the face enroll intro screen.
++         beyond1q: set true so the "Require eyes open" toggle is available in
++         Settings ("face_unlock_attention_required"); AOSPA shipped this false which
++         greyed the toggle, but the Sense HAL does honour requireAttention (verified:
++         with the setting = 1, eyes-closed unlock is rejected). -->
++    <bool name="config_face_intro_show_require_eyes">true</bool>
+ </resources>

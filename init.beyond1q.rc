@@ -1,0 +1,350 @@
+# ============================================================
+# beyond1q device init rules
+# ============================================================
+#
+# Standard /vendor/etc/init fragment. It only contains rules that cannot be
+# expressed by the stock vendor rc files: /metadata needs a tmpfs because this
+# device has no metadata partition, the stock USB rc never sets
+# sys.usb.config on a normal boot, and the KernelSU userspace stages have to
+# be driven from init because this 4.14 kernel lacks the ksud syscall hooks.
+# HAL service ordering/label rules that used to live here are handled by the
+# native modules in vendor_native_fixes.mk.
+#
+# IMPORTANT: this file no longer defines any USB gadget. The stock
+# /vendor/etc/init/hw/init.qcom.usb.rc owns that (it creates
+# functions/ffs.adb, functions/ffs.mtp, the /dev/usb-ffs mounts and the
+# "on property:sys.usb.ffs.ready=1" composition blocks). Until v114 that
+# file was missing from the vendor image (it was never in
+# proprietary-files.txt), so init.qcom.rc's "import" failed and nothing
+# created the gadget functions at all -- which is why every composition
+# ended in "failed to start g1: -19". v114 packages it, so the gadget
+# setup is back to the stock code path and only the below is needed.
+
+# ---- 1. /metadata on tmpfs ----
+# /metadata is a 0771 empty directory on the read-only system partition,
+# so every "mkdir /metadata/*" from init.rc / vold.rc / apexd.rc fails
+# with EROFS. init.rc mounts tmpfs for /tmp, /mnt/vm and /data_mirror but
+# not for /metadata.
+on early-fs
+    mount tmpfs tmpfs /metadata mode=0771,uid=0,gid=1000
+    restorecon_recursive /metadata
+
+# ---- 2. adb composition ----
+# v119: init.qcom.usb.rc only sets sys.usb.config inside its
+# "on charger && property:ro.debuggable=1" block. Its "on boot" block creates
+# the gadget (functions/ffs.adb, /dev/usb-ffs, the functionfs mount) and sets
+# sys.usb.configfs, but NEVER sets sys.usb.config. On a normal (non-charger)
+# boot that leaves sys.usb.config empty, so none of the
+# "on property:sys.usb.config=..." composition blocks ever fire: no f1
+# symlink is created and no UDC is bound. Confirmed on device:
+#   sys.usb.config  -> (unset)
+#   sys.usb.state   -> (unset)
+#   g1/UDC          -> (empty)
+#   configs/b.1     -> no f1
+# while ffs.adb, /dev/usb-ffs/adb and ep0 were all present and adbd was
+# running -- i.e. everything except the final composition step.
+#
+# Setting sys.usb.config here drives the stock "adb" block in
+# init.qcom.usb.rc, which removes f1..f9, sets the Samsung VID/PID,
+# symlinks functions/ffs.adb to configs/b.1/f1 and writes the UDC.
+# That block runs on "on property:sys.usb.ffs.ready=1 && sys.usb.config=adb",
+# and ffs.ready is set by adbd when it opens ep0, so the ordering is correct.
+on boot
+    # USE_WL_FRAMEBURST has a sysfs-only control path when the driver is built
+    # with DHD_EXPORT_CNTL_FILE; stock Samsung enabled it from the carrier
+    # .frameburst.info file, which this kernel no longer reads. Without it the
+    # firmware keeps A-MPDU bursting off and 2.4G throughput stays below the
+    # link rate.
+    #
+    # PM is deliberately not written: sec_control_pm() already applies
+    # PM_FAST (2) by default, and pmmode_val=1 takes the same branch. Only 0
+    # (PM_OFF) changes behaviour, at the cost of power save.
+    write /sys/wifi/frameburst 1
+    # BCM4375 answers LE_SET_EXTENDED_SCAN_ENABLE later than GD's 2s HCI
+    # timeout, and the stack then aborts com.android.bluetooth. Vendor
+    # capabilities are what gate extended scanning (controller_impl.cc); with
+    # this false the stack uses legacy LE_SET_SCAN_ENABLE, which the firmware
+    # handles normally. bluetooth_config_prop is writable from vendor_init.
+    setprop bluetooth.core.le.vendor_capabilities.enabled false
+    setprop persist.sys.usb.config adb
+    setprop sys.usb.configfs 1
+    setprop sys.usb.config adb
+    # Stock Samsung camera: Util.enableMdnieCameraMode() skips the mDNIe
+    # content-mode call only when this property is "true". Without it the app
+    # looks up a "mDNIe" system service and NPEs in onResume, since AOSP has
+    # no SemMdnieManager service registered.
+    setprop sys.mdniecontrolservice.mscon true
+
+# ---- 3. GPU firmware labels ----
+# firmware_mnt is a vfat mount and 4.14 has no context= support, so all
+# of /vendor/firmware_mnt lands as vendor_file and kgsl's firmware
+# request fails with EACCES.
+on post-fs-data
+    restorecon -R /vendor/firmware_mnt
+    restorecon -R /vendor/firmware-modem
+
+# ---- 4. backlight ----
+# composer@2.1 has no brightness API, so nothing raises the panel out of
+# its power-on default (black on OLED).
+on boot
+    write /sys/class/backlight/panel0-backlight/brightness 20000
+
+on post-fs-data
+    write /sys/class/backlight/panel0-backlight/brightness 20000
+
+on property:sys.boot_completed=1
+    write /sys/class/backlight/panel0-backlight/brightness 30000
+    # Uwu beyond1q: no boot vibration. The 300 ms pulse fired on every boot and
+    # was reported as an unexpected haptic.
+    # write /sys/class/timed_output/vibrator/enable 300
+
+# ---- 6. Power HAL: kill the duplicate Samsung registration (v125) ----
+# Two services claim android.hardware.power.IPower/default:
+#   vendor.power                  -> android.hardware.power-service-qti  (source-built, A16 ABI OK)
+#   vendor.samsung.power-default  -> android.hardware.power.samsung-service (stock blob)
+#
+# The Samsung blob is an Android-11-era AIDL client. When SystemServer's
+# HintManagerService calls getSupportInfo() it dies inside
+# binder::Status::writeToParcel (SIGSEGV at fault addr 0x0, see tombstone_18)
+# and the caller gets DeadObjectException, which propagates as
+#   java.lang.IllegalStateException: Could not contact PowerHAL!
+#   -> FATAL EXCEPTION IN SYSTEM PROCESS
+# so system_server restarted every 5 s and never reached the activity
+# service (this was the "stuck on first screen" symptom).
+#
+# power-default-sec.rc is therefore not installed (commented out in
+# proprietary-files.txt); this is belt-and-braces in case a stale copy
+# survives on /vendor.
+on post-fs-data
+    stop vendor.samsung.power-default
+    start vendor.power
+
+# ---- 7. thermal HAL: SystemServer blocks forever without it (v125) ----
+# HardwarePropertiesManagerService's constructor calls nativeInit(), which
+# does IThermal::getService() -- the default getService(true), i.e. an
+# infinite 1-second retry loop -- on the system_server main thread.
+#
+# vendor.samsung.hardware.thermal@1.0-service provides the
+# android.hardware.thermal@1.0::IThermal/default instance, but it needs
+# android.frameworks.cameraservice.{service,device}@2.0.so and
+# .common@2.0.so, which A16 (no VNDK) does not expose from /system/lib64
+# to vendor processes. vendor_restore.mk installs them into /vendor/lib64.
+on boot
+    start sec-thermal-1-0
+    start thermal-engine
+
+# ---- 8. health@2.1 passthrough impl names (v125) ----
+# android.hardware.health@2.1-service-samsung calls
+# IHealth_2_0::getService("default", getStub=true), which resolves the
+# passthrough library by interface name:
+#   android.hardware.health@2.1-impl.so
+#   android.hardware.health@2.0-impl.so
+# Samsung only ships android.hardware.health@2.0-impl-2.1-samsung.so, so these
+# links are required for the passthrough lookup to find it at all.
+on post-fs
+    symlink android.hardware.health@2.0-impl-2.1-samsung.so /vendor/lib64/hw/android.hardware.health@2.1-impl.so
+    symlink android.hardware.health@2.0-impl-2.1-samsung.so /vendor/lib64/hw/android.hardware.health@2.0-impl.so
+    symlink android.hardware.health@2.0-impl-2.1-samsung.so /vendor/lib64/hw/android.hardware.health@2.1-impl-2.1-samsung.so
+
+# ---- 8b. do NOT run the Samsung health HAL (v127) ----
+# With the symlinks above and libbase's old ABI restored (see
+# system/libbase/vendor_compat/abi_libbase_compat.cpp), the passthrough
+# library finally dlopen()s and HIDL_FETCH_IHealth runs. It then dies one
+# layer deeper, inside healthd_board_init():
+#   Abort message: 'Scudo ERROR: misaligned pointer when deallocating
+#                   address 0x...'
+#     #06 android.hardware.health@2.0-impl-2.1-samsung.so
+#           healthd_config::~healthd_config()+100
+#     #07 android.hardware.health@2.0-impl-2.1-samsung.so
+#           healthd_board_init(healthd_config*)+412
+#     #08 android.hardware.health@2.0-impl-2.1-samsung.so HIDL_FETCH_IHealth
+# healthd_config is a struct declared in AOSP headers; A16 changed its member
+# layout, so the blob writes fields at Android-11 offsets and the A16
+# destructor then walks a std::string/unique_ptr at the wrong offset. That is
+# a struct-layout incompatibility, not a missing symbol, so no shim fixes it.
+#
+# It is also unnecessary: the AOSP AIDL service already runs and serves the
+# same thing
+#   service check android.hardware.health.IHealth/default  -> found
+#   dumpsys battery  -> real values (charge counter, status, USB powered)
+# A16's BatteryService talks AIDL, not HIDL. Keeping the Samsung service
+# running only produces a crash + restart every 5 s.
+on post-fs-data
+    stop health-hal-2-1-samsung
+
+# ---- 9. keymaster@4.0: software AOSP service instead of the TEE blob (v125) ----
+# The service definition lives in
+# vendor/samsung/sm8150-common/proprietary/vendor/etc/init/
+#   android.hardware.keymaster@4.0-service.rc
+# and points at android.hardware.keymaster@4.0-service_aosp.
+#
+# An "override" statement was tried here first and does NOT work: init
+# parses rc files in glob order, so init.beyond1q.rc can be read before the file
+# that defines vendor.keymaster-4-0, and the override silently has no
+# effect. The rc file itself was edited instead.
+
+# ---- 10. keep the screen awake during bring-up (v125) ----
+# Once the screen turns off, DisplayManager flips the internal viewport to
+# isActive=false, and TouchInputMapper then does
+#   mDeviceMode = DeviceMode::DISABLED;   ("associated viewport is not active")
+# so touch input stops working until the screen is on again. On a fresh
+# boot SetupWizard sits idle, the default 60 s screen-off timeout fires,
+# and the device looks dead ("black screen, no touch") even though
+# sys.boot_completed is already 1.
+#
+# stay_on_while_plugged_in=15 keeps the screen on whenever any charger is
+# connected, which is the normal state during bring-up.
+on property:sys.boot_completed=1
+    write /sys/class/backlight/panel0-backlight/brightness 30000
+
+# ---- 11. fuse guard for the Samsung ril-daemon storm (v132bp) ----
+# ril-daemon / ril-daemon1 (vendor blobs) exit with status 255 every cycle
+# on this A16 base. Each "exited 4 times before boot completed" raises
+# sys.init.updatable_crashing, whose flags_health_check action SIGKILLs
+# system_server every ~30 s, so boot never finishes (this exact mechanism
+# ended in download mode during v132bm/bn). We stop the service on the
+# restarting edge, before the 4-exit threshold can be reached: the counter
+# resets and the storm fuse is removed WITHOUT disabling anything that
+# works.
+#
+# v140: DISABLED. The 255 storm turned out to be the missing OMC tree, not a
+# broken blob: with /product/omc installed (see device/samsung/beyond1q/omc/)
+# libsec-ril loads its carrier feature table and both rild instances stay up
+# for many minutes. More importantly this guard was actively destructive --
+# any deliberate `ctl.restart ril-daemon` (e.g. after installing OMC, after
+# changing a persist.radio.* property) hit the restarting edge and left slot1
+# dead, which is exactly the state that produced
+#   E RILClient: Connect_RILD: Connecting failed. Connection refused(111)
+# and the every-3s QMI_NAS_RESET loop. If the storm ever returns, re-enable
+# this section; it costs nothing today because ril no longer 255s.
+#on property:init.svc.ril-daemon=restarting
+#    stop ril-daemon
+#on property:init.svc.ril-daemon1=restarting
+#    stop ril-daemon1
+
+
+# ---- 12. emulated storage: NATIVE (old storage_fix hack removed) ----
+# vold/MediaProvider now natively mount emulated;0 (~10s after boot) and register
+# external_primary on this build (verified by booting with the old storage_fix.sh
+# disabled: emulated;0 mounted and content://media/external_primary returned rows).
+# The boot-time mount + MediaProvider force-stop workaround is therefore removed.
+
+# v136: keep USB in configfs mode from the very start of second stage.
+#
+# The device otherwise stays "usb unconfigured" until the standard
+# init.usb.configfs.rc action runs in `on boot`, so a boot that stalls before
+# `on boot` has no adb at all and no way to read the failure. The matching
+# sys.usb.config=adb trigger lives in system/security/keystore2/keystore2.rc
+# (system domain: apexd_prop is not readable from a vendor rc).
+on post-fs-data
+    setprop sys.usb.configfs 1
+
+# Uwu beyond1q: fix the rear flash node ownership from the vendor domain.
+#
+# The s2mpb02 probe creates /sys/devices/virtual/camera/flash/rear_flash after
+# "on boot", so the stock chown in init.qcom.rc races and loses. The node stays
+# root:root 0664, and the camera provider (vendor_legacy_service, uid 1047) can
+# only read it, so the torch write fails:
+#   E CamX: SetSysfsTorchMode() rear_flash : cannot open file
+# CameraService still reports the torch as AVAILABLE_ON, so the Quick Settings
+# tile flips on and immediately back off.
+#
+# The chown/chmod must run from a VENDOR rc (vendor_init domain): sysfs_camera_
+# writable is a vendor-private type, and plat init cannot get setattr on it
+# (domain.te neverallows coredomain setattr across sysfs_type). vendor_init is
+# allowed by the vendor policy in vendor_legacy_service.te.
+on property:sys.boot_completed=1
+    chown system system /sys/devices/virtual/camera/flash/rear_flash
+    chmod 0666 /sys/devices/virtual/camera/flash/rear_flash
+
+# Uwu beyond1q: fix VK (VaultKeeper) key data ownership.
+#
+# /keydata/misc and /keyrefuge/misc hold the VK ID blobs, but the hashed
+# subdirectories come up as root:root 0700 while vaultkeeperd runs as `system`:
+#   vaultkeeper: There is no VK ID
+#   vaultkeeper: VaultKeeper service preparation is failed
+# and the missing VK ID is what breaks gatekeeper enroll on the TEE path
+# ("Failed to enroll LSKF for new SP protector for user 0"), which in turn
+# leaves the fingerprint HAL unable to obtain a TEE-accepted HAT
+# (BAuth_Hat_OP rv 28).
+# init's chown takes a single path (no -R). The hashed subdirs under
+# /keydata/misc and /keyrefuge/misc are factory data on the standalone
+# keydata/keyrefuge partitions (mounted separately, not recreated by a /data
+# wipe) and already come up system:system 0700, so the recursive chown that
+# used to live in fix_vk_keydata.sh is a no-op. Keep only the native
+# single-path chown; no vendor script needed.
+on post-fs-data
+    chown system system /keydata/misc
+    chown system system /keyrefuge/misc
+
+# Uwu beyond1q: stop the VaultKeeper restart loop.
+#
+# The chown above is not enough: the VaultKeeper TA (vaultkee) answers
+# INITIALIZE with -10032 (0xFFFFD8D0) on this unit, so vaultkeeperd prints
+# "There is no VK ID" / "VaultKeeper service preparation is failed" and exits.
+# The service is not `oneshot`, so init restarts it every few seconds and each
+# restart reloads the QSEE app: permanent log/CPU churn with no remaining
+# consumer (VK never becomes usable; gatekeeper and fingerprint no longer
+# depend on it). Give the first instance the post-fs-data window, then stop it
+# for the rest of the boot.
+on property:sys.boot_completed=1
+    stop vaultkeeper
+
+# KernelSU userspace stages removed: the uwu in-tree kernel has no KernelSU, so the
+# ksu_stages_* services (and the ksud/zygisk module staging) are no longer needed.
+
+# Uwu beyond1q: seed the vendor radio properties that /vendor/build.prop
+# cannot deliver.
+#
+# The stock firmware sets persist.vendor.radio.atfwd.start=true and
+# persist.vendor.radio.enableadvancedscan=true (see
+# stock_baseline/props_all.txt). They are present in this tree's system.prop and
+# land in /vendor/build.prop, but A16 does not load persist.vendor.* values from
+# a partition build.prop into the property store for a vendor-domain consumer,
+# so getprop returns empty and libsec-ril never enables AT forwarding or
+# advanced scan. Setting them from a vendor rc puts them in the right namespace.
+#
+# Effect of the two: atfwd.start opens the AT command channel the Samsung RIL
+# uses to drive the modem, and enableadvancedscan turns on the extended
+# neighbour-cell scan that automatic network selection relies on. Without them
+# the modem reports
+#   RSSI level = 0x0000 - LTE: 0, EVDO: 0, CDMA: 0, GSM: 0, NR5G: 0
+# and never leaves QMI_NAS_NW_SEL_STATE_NO_SERVICE.
+on early-init
+    setprop persist.vendor.radio.atfwd.start true
+    setprop persist.vendor.radio.enableadvancedscan true
+    setprop persist.radio.silent-reset 2
+
+# 2026-11-27: DSDS slot 1 (rild -c 2) comes up before the second modem stack
+# is ready. It receives RADIO_POWER and answers REGISTRATION_STATE, but the
+# stack stays NOT_REG_OR_SEARCHING forever (gsm.operator.numeric keeps slot 1
+# empty, mSignalStrength all-unknown). Restarting ril-daemon1 once the modem is
+# up fixes it: CMCC then registers (IN_SERVICE, 46000) and stays registered.
+# A manual `setprop ctl.restart ril-daemon1` on the live device reproduced the
+# fix, and this trigger was verified across a full reboot.
+# 2026-11-27 v2: restarting ril-daemon1 kills the HIDL radio service it
+# exposes; the AOSP radio compat HAL links to its death and exits
+# (hidl-utils.cpp LOG(FATAL) "One of the linked HALs died"), which used to
+# leave the status bar with hollow signal bars. Stop the compat service first,
+# restart rild2 so the CMCC stack initialises, then bring compat back: both
+# slots end up IN_SERVICE and the compat HAL rebinds cleanly.
+# 2026-11-28: the restart sequence BELOW was removed. Verified on device:
+# without it slot 1 registers by itself ~30 s after boot and both SIMs stay
+# IN_SERVICE for minutes; with it the radio compat HAL dies and slot 1 does not
+# come back. Keep the trigger disabled unless a future rild2 regression needs
+# it again.
+#on property:sys.boot_completed=1
+#    exec - root root -- /system/bin/sh -c "sleep 6; setprop ctl.stop vendor.radio-compat-uwu; setprop ctl.restart ril-daemon1; sleep 8; setprop ctl.start vendor.radio-compat-uwu"
+
+# ---- 13. ZRAM swap via the Android-standard swapon_all builtin ----
+# mmd (Managed Memory Daemon) is NOT built into this image, so zram must be
+# brought up by the AOSP `swapon_all` init builtin reading the zram entry in
+# fstab.qcom (/dev/block/zram0 ... swap ... zramsize=50%). Per init-mmd-prop.rc
+# this is the supported path for images without mmd: run swapon_all once
+# mmd.enabled_aconfig has been initialised (init-mmd-prop.rc sets it to false on
+# sys.boot_completed=1). It fires exactly once (the property transitions only
+# once), so zram is never re-sized underneath an already-active swap.
+# NOTE: SELinux is permissive on this ROM (KSU); if made enforcing, vendor_init
+# needs allow rules for sysfs_zram write + mkswap/swapon execution.
+on property:mmd.enabled_aconfig=*
+    swapon_all

@@ -1,8 +1,8 @@
 diff --git a/assets/carrier_config_carrierid_1435_China-Mobile.xml b/assets/carrier_config_carrierid_1435_China-Mobile.xml
-index f5fae85..2392253 100644
+index f5fae85..e6de47b 100644
 --- a/assets/carrier_config_carrierid_1435_China-Mobile.xml
 +++ b/assets/carrier_config_carrierid_1435_China-Mobile.xml
-@@ -6,4 +6,30 @@
+@@ -6,4 +6,41 @@
      <boolean name="allow_hold_video_call_bool" value="false" />
      <boolean name="support_video_conference_call_bool" value="false"/>
      <int name="default_mtu_int" value="1400"/>
@@ -21,13 +21,24 @@ index f5fae85..2392253 100644
 +         never calls turnOnIms(), ImsResolver.enableIms() never runs, and ImsStack
 +         stays disabled with every MmTel capability false. -->
 +    <boolean name="carrier_volte_available_bool" value="true" />
-+    <boolean name="carrier_vt_available_bool" value="true" />
++    <!-- beyond1q: disable Video Telephony (no working video media on this port -> VT calls fail
++         with 401). Force voice-only. -->
++    <boolean name="carrier_vt_available_bool" value="false" />
 +    <boolean name="volte_user_setting_visibility_bool" value="true" />
++    <!-- beyond1q: China Mobile on-net VoLTE also enforces RFC3312 QoS preconditions
++         and our IMS PDN is brought up without MMTEL, so no voice QoS session reaches
++         ImsStack -> no confirming SIP UPDATE -> downlink media withheld / 145. Disable
++         QoS preconditions (see the China-Telecom config for the full explanation). -->
++    <boolean name="imsvoice.voice_qos_precondition_supported_bool" value="false" />
 +    <!-- Samsung RIL reports LteVopsSupportInfo mVopsSupport=2 (not supported)
 +         even though VoPS works, and DataNetworkController refuses a
 +         NET_CAPABILITY_MMTEL IMS request in that case. Asking ImsStack to
 +         request the IMS PDN without the MMTEL capability bypasses that check
 +         (A15 WORKLOG 71p). -->
++    <!-- Request the IMS PDN WITHOUT the MMTEL capability: the Samsung RIL reports
++         mVopsSupport=2 so DataNetworkController refuses an MMTEL IMS request,
++         leaving the IMS APN unestablished and IMS unregistered. Same as the
++         China-Unicom/Telecom configs, which register fine with this set true. -->
 +    <boolean name="ims.request_ims_pdn_without_mmtel_bool" value="true" />
 +    <int-array name="ims.supported_rats_int_array" num="1">
 +        <item value="3" />
@@ -65,10 +76,10 @@ index dcef691..0bc3be8 100644
 +    </int-array>
  </carrier_config>
 diff --git a/assets/carrier_config_carrierid_2237_China-Telecom.xml b/assets/carrier_config_carrierid_2237_China-Telecom.xml
-index f398957..04f4f9e 100644
+index f398957..a673c1d 100644
 --- a/assets/carrier_config_carrierid_2237_China-Telecom.xml
 +++ b/assets/carrier_config_carrierid_2237_China-Telecom.xml
-@@ -1,6 +1,29 @@
+@@ -1,6 +1,44 @@
  <?xml version="1.0" encoding="utf-8" standalone="yes"?>
  <carrier_config>
      <boolean name="allow_emergency_numbers_in_call_log_bool" value="true"/>
@@ -85,19 +96,85 @@ index f398957..04f4f9e 100644
 +         called enableIms() -> ImsStack stayed disabled (all MmTel capabilities
 +         false) and no IMS PDN was ever requested. -->
 +    <boolean name="carrier_volte_available_bool" value="true" />
-+    <boolean name="carrier_vt_available_bool" value="true" />
++    <!-- beyond1q: disable Video Telephony. There is no working video media pipeline on this port,
++         so calls dialed as VT fail with 401 CODE_MEDIA_INIT_FAILED. Force voice-only so numbers
++         that would otherwise initiate as video fall back to a plain voice call (which works). -->
++    <boolean name="carrier_vt_available_bool" value="false" />
 +    <boolean name="volte_user_setting_visibility_bool" value="true" />
++    <!-- beyond1q: China Telecom on-net VoLTE enforces RFC3312 QoS preconditions
++         ('a=conf:qos remote' in the network's SDP answer). Our port's IMS PDN is
++         brought up without MMTEL (see request_ims_pdn_without_mmtel below), so the
++         framework never delivers a voice QoS session -> ImsStack IsQosAvailable()=false
++         -> the UE never sends the confirming SIP UPDATE -> the network withholds the
++         downlink RTP (call connects then CODE_MEDIA_NO_DATA; regular numbers fail with
++         145 resource-reservation). Disable QoS preconditions so the UE sends media
++         directly without waiting for a QoS session. -->
++    <boolean name="imsvoice.voice_qos_precondition_supported_bool" value="false" />
 +    <!-- Samsung RIL reports LteVopsSupportInfo mVopsSupport=2 (not supported)
 +         even though VoPS works, and DataNetworkController refuses a
 +         NET_CAPABILITY_MMTEL IMS request in that case. Bypass via the
 +         without-MMTEL IMS PDN request (A15 WORKLOG 71p). -->
-+    <boolean name="ims.request_ims_pdn_without_mmtel_bool" value="true" />
++    <!-- beyond1q vops/MMTEL test: with the HAL now reporting vopsSupported=true, request
++         the IMS PDN WITH the MMTEL capability so the framework sets up voice QoS sessions
++         (previously requested without MMTEL -> no QoS session -> IsQosAvailable false). -->
++    <boolean name="ims.request_ims_pdn_without_mmtel_bool" value="false" />
 +    <int-array name="ims.supported_rats_int_array" num="1">
 +        <item value="3" />
 +    </int-array>
      <boolean name="show_apn_setting_cdma_bool" value="true"/>
      <string name="sim_country_iso_override_string">cn</string>
      <boolean name="ascii_7_bit_support_for_long_message_bool" value="true"/>
+diff --git a/assets/carrier_config_mccmnc_46000.xml b/assets/carrier_config_mccmnc_46000.xml
+new file mode 100644
+index 0000000..ea40058
+--- /dev/null
++++ b/assets/carrier_config_mccmnc_46000.xml
+@@ -0,0 +1,22 @@
++<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<!-- beyond1q / uwu: China Mobile (中国移动, MCC 460 MNC 00) VoLTE via the
++     open-source ImsStack. The CMCC SIM matches no CarrierId (carrierId=-1),
++     so the loader uses the mccmnc fallback file; A16's assets had none for
++     46000, so carrier_volte_available_bool defaulted to false and VoLTE could
++     never register. This mirrors the China Unicom/Telecom blocks in
++     packages_apps_CarrierConfig.patch.
++
++     carrier_volte_available_bool is the master gate (ImsManager turnOnIms);
++     ims.request_ims_pdn_without_mmtel_bool bypasses the Samsung RIL VoPS
++     (mVopsSupport=2) refusal; ims.supported_rats=[3] limits registration to LTE. -->
++<carrier_config_list>
++    <carrier_config>
++        <boolean name="carrier_volte_available_bool" value="true" />
++        <boolean name="carrier_vt_available_bool" value="true" />
++        <boolean name="volte_user_setting_visibility_bool" value="true" />
++        <boolean name="ims.request_ims_pdn_without_mmtel_bool" value="true" />
++        <int-array name="ims.supported_rats_int_array" num="1">
++            <item value="3" />
++        </int-array>
++    </carrier_config>
++</carrier_config_list>
+diff --git a/assets/carrier_config_mccmnc_46002.xml b/assets/carrier_config_mccmnc_46002.xml
+new file mode 100644
+index 0000000..2860423
+--- /dev/null
++++ b/assets/carrier_config_mccmnc_46002.xml
+@@ -0,0 +1,17 @@
++<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<!-- beyond1q / uwu: China Mobile (中国移动, MCC 460 MNC 02) VoLTE via the
++     open-source ImsStack. Same rationale as carrier_config_mccmnc_46000.xml:
++     carrierId=-1 for CMCC -> mccmnc fallback used, and this file was missing so
++     carrier_volte_available_bool defaulted to false.
++     MNC 02 is the CMCC IoT/private-network code; kept in lockstep with 46000. -->
++<carrier_config_list>
++    <carrier_config>
++        <boolean name="carrier_volte_available_bool" value="true" />
++        <boolean name="carrier_vt_available_bool" value="true" />
++        <boolean name="volte_user_setting_visibility_bool" value="true" />
++        <boolean name="ims.request_ims_pdn_without_mmtel_bool" value="true" />
++        <int-array name="ims.supported_rats_int_array" num="1">
++            <item value="3" />
++        </int-array>
++    </carrier_config>
++</carrier_config_list>
 diff --git a/assets/carrier_config_mccmnc_46015.xml b/assets/carrier_config_mccmnc_46015.xml
 new file mode 100644
 index 0000000..a1e33b6

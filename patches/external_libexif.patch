@@ -1,0 +1,29 @@
+diff --git a/Android.bp b/Android.bp
+index 27b0895..8865f6b 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -107,3 +107,24 @@ cc_library_shared {
+ 
+ // WARNING: this makefile builds a shared library. Do not ever make it build
+ // a static library or otherwise statically link libexif with your code.
++
++// beyond1q: stock vendor blob (ABI required by the prebuilt Samsung camera HAL).
++cc_prebuilt_library_shared {
++    name: "libexif",
++    prefer: true,
++    vendor_available: true,
++    export_include_dirs: ["."],
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [".prebuilt_libexif/arm64/libexif.so"],
++        },
++        android_arm: {
++            srcs: [".prebuilt_libexif/arm/libexif.so"],
++        },
++    },
++    compile_multilib: "both",
++    check_elf_files: false,
++}

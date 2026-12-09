@@ -5,7 +5,7 @@ LOCAL_PATH := $(call my-dir)
 # injection. Included from device/samsung/beyond1q/Android.mk.
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_android_hardware_common_V1_ndk_platform_so
+LOCAL_MODULE := samsung_stock_lib64_android_hardware_common_V1_ndk_platform_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/android.hardware.common-V1-ndk_platform.so
@@ -15,7 +15,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_android_hardware_light_V1_ndk_platform_so
+LOCAL_MODULE := samsung_stock_lib64_android_hardware_light_V1_ndk_platform_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/android.hardware.light-V1-ndk_platform.so
@@ -25,7 +25,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_android_hardware_power_V1_ndk_platform_so
+LOCAL_MODULE := samsung_stock_lib64_android_hardware_power_V1_ndk_platform_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/android.hardware.power-V1-ndk_platform.so
@@ -35,7 +35,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_android_hardware_vibrator_1_0_so
+LOCAL_MODULE := samsung_stock_lib64_android_hardware_vibrator_1_0_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/android.hardware.vibrator@1.0.so
@@ -45,7 +45,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_android_hardware_vibrator_1_1_so
+LOCAL_MODULE := samsung_stock_lib64_android_hardware_vibrator_1_1_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/android.hardware.vibrator@1.1.so
@@ -55,7 +55,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_android_hardware_vibrator_1_2_so
+LOCAL_MODULE := samsung_stock_lib64_android_hardware_vibrator_1_2_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/android.hardware.vibrator@1.2.so
@@ -65,7 +65,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_android_hardware_vibrator_1_3_so
+LOCAL_MODULE := samsung_stock_lib64_android_hardware_vibrator_1_3_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/android.hardware.vibrator@1.3.so
@@ -75,7 +75,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libSurfaceFlingerProp_so
+LOCAL_MODULE := samsung_stock_lib64_libSurfaceFlingerProp_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libSurfaceFlingerProp.so
@@ -85,7 +85,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libandroid_net_so
+LOCAL_MODULE := samsung_stock_lib64_libandroid_net_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libandroid_net.so
@@ -95,7 +95,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libapexsupport_so
+LOCAL_MODULE := samsung_stock_lib64_libapexsupport_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libapexsupport.so
@@ -105,7 +105,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libbinder_ndk_so
+LOCAL_MODULE := samsung_stock_lib64_libbinder_ndk_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libbinder_ndk.so
@@ -115,7 +115,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libegl_flags_so
+LOCAL_MODULE := samsung_stock_lib64_libegl_flags_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libegl_flags.so
@@ -125,7 +125,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libgraphicsenv_so
+LOCAL_MODULE := samsung_stock_lib64_libgraphicsenv_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libgraphicsenv.so
@@ -135,7 +135,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libipanat_so
+LOCAL_MODULE := samsung_stock_lib64_libipanat_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libipanat.so
@@ -145,7 +145,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_liblog_so
+LOCAL_MODULE := samsung_stock_lib64_liblog_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/liblog.so
@@ -155,7 +155,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libnativebridge_lazy_so
+LOCAL_MODULE := samsung_stock_lib64_libnativebridge_lazy_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libnativebridge_lazy.so
@@ -165,7 +165,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libnativeloader_lazy_so
+LOCAL_MODULE := samsung_stock_lib64_libnativeloader_lazy_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libnativeloader_lazy.so
@@ -175,7 +175,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libnativewindow_so
+LOCAL_MODULE := samsung_stock_lib64_libnativewindow_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libnativewindow.so
@@ -185,7 +185,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libnetd_client_so
+LOCAL_MODULE := samsung_stock_lib64_libnetd_client_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libnetd_client.so
@@ -195,7 +195,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libpackagelistparser_so
+LOCAL_MODULE := samsung_stock_lib64_libpackagelistparser_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libpackagelistparser.so
@@ -205,7 +205,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libs8_so
+LOCAL_MODULE := samsung_stock_lib64_libs8_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libs8.so
@@ -215,7 +215,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libselinux_so
+LOCAL_MODULE := samsung_stock_lib64_libselinux_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libselinux.so
@@ -225,7 +225,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libsync_so
+LOCAL_MODULE := samsung_stock_lib64_libsync_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libsync.so
@@ -235,7 +235,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_libvndksupport_so
+LOCAL_MODULE := samsung_stock_lib64_libvndksupport_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/libvndksupport.so
@@ -245,7 +245,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib64_vendor_samsung_hardware_snap_1_2_impl_so
+LOCAL_MODULE := samsung_stock_lib64_vendor_samsung_hardware_snap_1_2_impl_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib64/vendor.samsung.hardware.snap@1.2-impl.so
@@ -255,7 +255,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_android_hardware_common_V1_ndk_platform_so
+LOCAL_MODULE := samsung_stock_lib_android_hardware_common_V1_ndk_platform_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/android.hardware.common-V1-ndk_platform.so
@@ -265,7 +265,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_android_hardware_vibrator_1_0_so
+LOCAL_MODULE := samsung_stock_lib_android_hardware_vibrator_1_0_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/android.hardware.vibrator@1.0.so
@@ -275,7 +275,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_android_hardware_vibrator_1_1_so
+LOCAL_MODULE := samsung_stock_lib_android_hardware_vibrator_1_1_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/android.hardware.vibrator@1.1.so
@@ -285,7 +285,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_android_hardware_vibrator_1_2_so
+LOCAL_MODULE := samsung_stock_lib_android_hardware_vibrator_1_2_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/android.hardware.vibrator@1.2.so
@@ -295,7 +295,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_android_hardware_vibrator_1_3_so
+LOCAL_MODULE := samsung_stock_lib_android_hardware_vibrator_1_3_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/android.hardware.vibrator@1.3.so
@@ -305,7 +305,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libSurfaceFlingerProp_so
+LOCAL_MODULE := samsung_stock_lib_libSurfaceFlingerProp_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libSurfaceFlingerProp.so
@@ -315,7 +315,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libandroid_net_so
+LOCAL_MODULE := samsung_stock_lib_libandroid_net_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libandroid_net.so
@@ -325,7 +325,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libapexsupport_so
+LOCAL_MODULE := samsung_stock_lib_libapexsupport_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libapexsupport.so
@@ -335,7 +335,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libbinder_ndk_so
+LOCAL_MODULE := samsung_stock_lib_libbinder_ndk_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libbinder_ndk.so
@@ -345,7 +345,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libegl_flags_so
+LOCAL_MODULE := samsung_stock_lib_libegl_flags_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libegl_flags.so
@@ -355,7 +355,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libgraphicsenv_so
+LOCAL_MODULE := samsung_stock_lib_libgraphicsenv_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libgraphicsenv.so
@@ -365,7 +365,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_liblog_so
+LOCAL_MODULE := samsung_stock_lib_liblog_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/liblog.so
@@ -375,7 +375,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libnativebridge_lazy_so
+LOCAL_MODULE := samsung_stock_lib_libnativebridge_lazy_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libnativebridge_lazy.so
@@ -385,7 +385,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libnativeloader_lazy_so
+LOCAL_MODULE := samsung_stock_lib_libnativeloader_lazy_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libnativeloader_lazy.so
@@ -395,7 +395,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libnativewindow_so
+LOCAL_MODULE := samsung_stock_lib_libnativewindow_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libnativewindow.so
@@ -405,7 +405,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libnetd_client_so
+LOCAL_MODULE := samsung_stock_lib_libnetd_client_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libnetd_client.so
@@ -415,7 +415,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libpackagelistparser_so
+LOCAL_MODULE := samsung_stock_lib_libpackagelistparser_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libpackagelistparser.so
@@ -425,7 +425,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libselinux_so
+LOCAL_MODULE := samsung_stock_lib_libselinux_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libselinux.so
@@ -435,7 +435,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libsync_so
+LOCAL_MODULE := samsung_stock_lib_libsync_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libsync.so
@@ -445,7 +445,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_stock_lib_libvndksupport_so
+LOCAL_MODULE := samsung_stock_lib_libvndksupport_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_libs/lib/libvndksupport.so
@@ -455,7 +455,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_CAMERA_ICP_elf
+LOCAL_MODULE := samsung_fw_CAMERA_ICP_elf
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/CAMERA_ICP.elf
@@ -465,7 +465,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_bcmdhd_clm_blob
+LOCAL_MODULE := samsung_fw_bcmdhd_clm_blob
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/bcmdhd_clm.blob
@@ -475,7 +475,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_bcmdhd_mfg_bin_b1
+LOCAL_MODULE := samsung_fw_bcmdhd_mfg_bin_b1
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/bcmdhd_mfg.bin_b1
@@ -485,7 +485,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_bcmdhd_mon_bin_b1
+LOCAL_MODULE := samsung_fw_bcmdhd_mon_bin_b1
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/bcmdhd_mon.bin_b1
@@ -495,7 +495,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_bcmdhd_sta_bin_b1
+LOCAL_MODULE := samsung_fw_bcmdhd_sta_bin_b1
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/bcmdhd_sta.bin_b1
@@ -505,7 +505,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_cs35l40_bot_dsp1_spk_prot_calib_bin
+LOCAL_MODULE := samsung_fw_cs35l40_bot_dsp1_spk_prot_calib_bin
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/cs35l40-bot-dsp1-spk-prot-calib.bin
@@ -515,7 +515,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_cs35l40_bot_dsp1_spk_prot_bin
+LOCAL_MODULE := samsung_fw_cs35l40_bot_dsp1_spk_prot_bin
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/cs35l40-bot-dsp1-spk-prot.bin
@@ -525,7 +525,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_cs35l40_bot_dsp1_spk_prot_wmfw
+LOCAL_MODULE := samsung_fw_cs35l40_bot_dsp1_spk_prot_wmfw
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/cs35l40-bot-dsp1-spk-prot.wmfw
@@ -535,7 +535,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_cs35l40_rcv_dsp1_spk_prot_calib_bin
+LOCAL_MODULE := samsung_fw_cs35l40_rcv_dsp1_spk_prot_calib_bin
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/cs35l40-rcv-dsp1-spk-prot-calib.bin
@@ -545,7 +545,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_cs35l40_rcv_dsp1_spk_prot_bin
+LOCAL_MODULE := samsung_fw_cs35l40_rcv_dsp1_spk_prot_bin
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/cs35l40-rcv-dsp1-spk-prot.bin
@@ -555,7 +555,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_cs35l40_rcv_dsp1_spk_prot_wmfw
+LOCAL_MODULE := samsung_fw_cs35l40_rcv_dsp1_spk_prot_wmfw
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/cs35l40-rcv-dsp1-spk-prot.wmfw
@@ -565,7 +565,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_dax_param_bin
+LOCAL_MODULE := samsung_fw_dax_param_bin
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/dax_param.bin
@@ -575,7 +575,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_ipa_fws_b00
+LOCAL_MODULE := samsung_fw_ipa_fws_b00
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/ipa_fws.b00
@@ -585,7 +585,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_ipa_fws_b01
+LOCAL_MODULE := samsung_fw_ipa_fws_b01
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/ipa_fws.b01
@@ -595,7 +595,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_ipa_fws_b02
+LOCAL_MODULE := samsung_fw_ipa_fws_b02
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/ipa_fws.b02
@@ -605,7 +605,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_ipa_fws_b03
+LOCAL_MODULE := samsung_fw_ipa_fws_b03
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/ipa_fws.b03
@@ -615,7 +615,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_ipa_fws_b04
+LOCAL_MODULE := samsung_fw_ipa_fws_b04
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/ipa_fws.b04
@@ -625,7 +625,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_ipa_fws_elf
+LOCAL_MODULE := samsung_fw_ipa_fws_elf
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/ipa_fws.elf
@@ -635,7 +635,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_ipa_fws_mdt
+LOCAL_MODULE := samsung_fw_ipa_fws_mdt
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/ipa_fws.mdt
@@ -645,7 +645,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_ipa_uc_b00
+LOCAL_MODULE := samsung_fw_ipa_uc_b00
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/ipa_uc.b00
@@ -655,7 +655,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_ipa_uc_b01
+LOCAL_MODULE := samsung_fw_ipa_uc_b01
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/ipa_uc.b01
@@ -665,7 +665,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_ipa_uc_b02
+LOCAL_MODULE := samsung_fw_ipa_uc_b02
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/ipa_uc.b02
@@ -675,7 +675,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_ipa_uc_elf
+LOCAL_MODULE := samsung_fw_ipa_uc_elf
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/ipa_uc.elf
@@ -685,7 +685,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_ipa_uc_mdt
+LOCAL_MODULE := samsung_fw_ipa_uc_mdt
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/ipa_uc.mdt
@@ -695,7 +695,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_nvram_txt_1rh_es11_b0
+LOCAL_MODULE := samsung_fw_nvram_txt_1rh_es11_b0
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/nvram.txt_1rh_es11_b0
@@ -705,7 +705,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_nvram_txt_1rh_es12_b0
+LOCAL_MODULE := samsung_fw_nvram_txt_1rh_es12_b0
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/nvram.txt_1rh_es12_b0
@@ -715,7 +715,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_nvram_txt_1rh_es13_b0
+LOCAL_MODULE := samsung_fw_nvram_txt_1rh_es13_b0
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/nvram.txt_1rh_es13_b0
@@ -725,7 +725,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_nvram_txt_1rh_es32_b0
+LOCAL_MODULE := samsung_fw_nvram_txt_1rh_es32_b0
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/nvram.txt_1rh_es32_b0
@@ -735,7 +735,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_nvram_txt_1rh_es41_b1
+LOCAL_MODULE := samsung_fw_nvram_txt_1rh_es41_b1
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/nvram.txt_1rh_es41_b1
@@ -745,7 +745,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_nvram_txt_1rh_es42_b1
+LOCAL_MODULE := samsung_fw_nvram_txt_1rh_es42_b1
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/nvram.txt_1rh_es42_b1
@@ -755,7 +755,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_nvram_txt_1rh_es43_b1
+LOCAL_MODULE := samsung_fw_nvram_txt_1rh_es43_b1
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/nvram.txt_1rh_es43_b1
@@ -765,7 +765,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_nvram_txt_CS01_semco_b1
+LOCAL_MODULE := samsung_fw_nvram_txt_CS01_semco_b1
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/nvram.txt_CS01_semco_b1
@@ -775,7 +775,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_nvram_txt_ES00_semco_b0
+LOCAL_MODULE := samsung_fw_nvram_txt_ES00_semco_b0
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/nvram.txt_ES00_semco_b0
@@ -785,7 +785,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_nvram_txt_ES01_semco_b0
+LOCAL_MODULE := samsung_fw_nvram_txt_ES01_semco_b0
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/nvram.txt_ES01_semco_b0
@@ -795,7 +795,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_nvram_txt_ES02_semco_b0
+LOCAL_MODULE := samsung_fw_nvram_txt_ES02_semco_b0
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/nvram.txt_ES02_semco_b0
@@ -805,7 +805,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_nvram_txt_ES03_semco_b0
+LOCAL_MODULE := samsung_fw_nvram_txt_ES03_semco_b0
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/nvram.txt_ES03_semco_b0
@@ -815,7 +815,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_fw_nfc_libpn553_fw_so
+LOCAL_MODULE := samsung_fw_nfc_libpn553_fw_so
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_firmware/firmware/nfc/libpn553_fw.so
@@ -825,7 +825,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_gk_gatekeeper_default
+LOCAL_MODULE := samsung_gk_gatekeeper_default
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_gatekeeper/gatekeeper.default.so
@@ -835,7 +835,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_gk_libcrypto_gk
+LOCAL_MODULE := samsung_gk_libcrypto_gk
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_gatekeeper/libcrypto_gk
@@ -845,7 +845,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_soundtrigger_rc
+LOCAL_MODULE := samsung_soundtrigger_rc
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := soundtrigger_service.rc
@@ -855,7 +855,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_keep_firmware_mnt
+LOCAL_MODULE := samsung_keep_firmware_mnt
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_keep/firmware_mnt/.keep
@@ -865,7 +865,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_keep_firmware_modem
+LOCAL_MODULE := samsung_keep_firmware_modem
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_keep/firmware-modem/.keep
@@ -875,7 +875,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_keep_dsp
+LOCAL_MODULE := samsung_keep_dsp
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_keep/dsp/.keep
@@ -885,7 +885,7 @@ LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 
 include $(CLEAR_VARS)
-LOCAL_MODULE := avium_frag_android_hardware_bluetooth_1_0_service_xml
+LOCAL_MODULE := samsung_frag_android_hardware_bluetooth_1_0_service_xml
 LOCAL_MODULE_CLASS := ETC
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := vendor_fragments/android.hardware.bluetooth@1.0-service.xml
@@ -893,4 +893,3 @@ LOCAL_MODULE_PATH := $(TARGET_OUT_VENDOR)/etc/vintf/manifest
 LOCAL_MODULE_STEM := android.hardware.bluetooth@1.0-service.xml
 LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
-

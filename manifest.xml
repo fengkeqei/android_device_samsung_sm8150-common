@@ -456,6 +456,26 @@
         <name>vendor.samsung.hardware.media.converter</name>
         <fqname>ISehColorConverterStore/default</fqname>
     </hal>
+    <!-- Do NOT declare the Samsung RIL AIDL HALs here.
+         This was tried (v143) and it broke slot bring-up. sehradiomanager
+         branches on whether the service is *declared* in VINTF:
+             if (AServiceManager_isDeclared("...ISehRadioNetwork/slotN"))
+                 ... ISehRadioNetwork::fromBinder(AServiceManager_waitForService(...))
+             else
+                 ... ISehRadio::getService(slotN)          // HIDL path
+         and this Samsung blob implements only the HIDL side: libsec-ril.so
+         contains no "ISehRadioNetwork"/"ISehRadioData"/"ISehRadioMessaging"/
+         "ISehRadioSim" strings at all, while the HIDL ISehRadio@2.2/slot1 and
+         /slot2 are registered (see the hidl entries above). Declaring the AIDL
+         names switches the branch to AIDL, waitForService then blocks forever
+         on a service nobody will ever register, and the log fills with
+             Could not find 'aidl/...ISehRadioNetwork/slot1' for
+             ctl.interface_start from pid ... (servicemanager)
+         slot1 never reaches setResponseFunction, so rild's
+         mSehBridgeIndication stays NULL and the modem stops searching.
+         hardware/samsung/vintf/samsung_framework_compatibility_matrix.xml marks
+         these HALs optional="true" for exactly this reason. Leaving them
+         undeclared is correct on this device. -->
     <hal format="hidl">
         <name>vendor.samsung.hardware.miscpower</name>
         <transport>hwbinder</transport>
