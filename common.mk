@@ -835,10 +835,12 @@ PRODUCT_SOONG_NAMESPACES += device/samsung/sm8150-common
 PRODUCT_PACKAGES += \
     libqti-perfd-client_prebuilt
 
-# Replace stock vendor fstab with ours (no /system or /odm entry: /system is the
-# SAR rootfs and there is no odm partition)
-PRODUCT_COPY_FILES += \
-    device/samsung/beyond1q/fstab.qcom:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.qcom
+# Ship our fstab to vendor/etc (second-stage mount_all) and into the
+# first-stage ramdisk (ramdisk/system/etc/fstab.qcom).
+PRODUCT_PACKAGES += \
+    fstab.qcom \
+    fstab.qcom.ramdisk \
+    fstab.default.ramdisk
 
 # Device node permission rules (restores /dev/kgsl-3d0 etc. for the GPU)
 PRODUCT_COPY_FILES += \
