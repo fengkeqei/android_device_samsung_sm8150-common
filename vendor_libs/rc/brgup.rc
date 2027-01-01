@@ -11,5 +11,3 @@ on property:init.svc.bootanim=*
     write /dev/kmsg "BRGUP: bootanim=${init.svc.bootanim}"
 on property:sys.boot_completed=1
     write /dev/kmsg "BRGUP: BOOT COMPLETED"
-on property:sys.usb.config=adb
-    start adbd

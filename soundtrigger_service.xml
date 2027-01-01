@@ -1,15 +1,13 @@
 <manifest version="1.0" type="device">
-    <!-- v124: soundtrigger@2.0 instance.
-         DefaultHalFactory imports V2_0.ISoundTriggerHw and calls
-         getService(true), which retries forever. Without this declaration
-         StartSoundTriggerMiddlewareService never returns and boot_completed
-         is never set. The @2.1 entry stays in the main manifest for
-         compatibility; this fragment adds the @2.0 instance the framework
-         actually asks for. -->
+    <!-- v132: SoundTrigger software HAL (2.2 + 2.1 + 2.0 interface chain).
+         VINTF manifests allow only one minor version per HAL major: declaring
+         @2.2 covers the older @2.0/@2.1 clients, so do not add a second
+         @2.0 <hal> entry here (checkvintf rejects the duplicate FqInstance).
+         The service registers at runtime with addWithChain(2.2/2.1/2.0). -->
     <hal format="hidl">
         <name>android.hardware.soundtrigger</name>
         <transport>hwbinder</transport>
-        <version>2.0</version>
+        <version>2.2</version>
         <interface>
             <name>ISoundTriggerHw</name>
             <instance>default</instance>

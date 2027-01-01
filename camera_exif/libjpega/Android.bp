@@ -1,0 +1,24 @@
+cc_library_shared {
+    name: "libjpega.camera.samsung",
+    compile_multilib: "64",
+
+    srcs: [
+        "jpeg-data.c",
+        "jpeg-marker.c",
+        "exif-i18n.c",
+    ],
+
+    include_dirs: [
+        "device/samsung/sm8150-common/camera_exif/libjpega/include/libjpeg",
+        "device/samsung/sm8150-common/camera_exif/libexifa/include",
+        "device/samsung/sm8150-common/camera_exif/libexifa/include/libexif",
+        "device/samsung/sm8150-common/camera_exif/libexifa/include/libexif/canon",
+        "device/samsung/sm8150-common/camera_exif/libexifa/include/libexif/fuji",
+        "device/samsung/sm8150-common/camera_exif/libexifa/include/libexif/olympus",
+        "device/samsung/sm8150-common/camera_exif/libexifa/include/libexif/pentax",
+    ],
+
+    shared_libs: [
+        "libexifa.camera.samsung",
+    ],
+}

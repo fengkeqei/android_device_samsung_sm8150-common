@@ -40,7 +40,6 @@ allow untrusted_app proc_net:file { open read };
 allow untrusted_app proc_net_tcp_udp:file { read };
 allow untrusted_app proc_pid_max:file { open read };
 allow untrusted_app proc_version:file { read };
-allow untrusted_app self:netlink_route_socket { bind nlmsg_readpriv };
 allow untrusted_app selinuxfs:file { open read };
 allow untrusted_app sysfs:dir { read };
 allow untrusted_app sysfs_net:dir { search };

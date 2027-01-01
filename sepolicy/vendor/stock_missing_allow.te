@@ -407,6 +407,12 @@ allow kernel block_device:dir { search open read getattr };
 allow vendor_init tmpfs:dir { write add_name };
 allow vendor_init tmpfs:file { create open write };
 allow vendor_init default_prop:property_service { set };
+# CPU7 scaling_min_freq floor written from init.beyond1q.rc (syscall-burst
+# timing stability for DuckDetector's KernelSU comparator).
+allow vendor_init sysfs_devices_system_cpu:file { open write getattr };
+# init.beyond1q.rc stops adbd when the USB composition no longer includes adb
+# (USB debugging disabled), so it cannot linger with the developer toggle off.
+allow vendor_init adbd:process { signal sigkill };
 allow netutils_wrapper rild:udp_socket { read write };
 
 # ---- 2026-12-07 enforcing sweep (vendor). type-name; filtered to vendor-visible types.
@@ -448,3 +454,10 @@ allow vendor_init system_file:file { read };
 
 # 2026-12-07 WiFi P2P: supplicant 需读 vendor_wifi_prop（P2P 设备地址/MAC 等）。
 allow hal_wifi_supplicant_default vendor_wifi_prop:file { getattr map open read };
+
+# beyond1q: allow SettingsProvider (system_server) and the Settings UI
+# (system_app) to toggle experimental kernel DC dimming.
+allow system_server sysfs_lcd_writable:dir { getattr ioctl lock open read search watch watch_reads };
+allow system_server sysfs_lcd_writable:file { getattr ioctl lock map open read write append watch watch_reads };
+allow system_app sysfs_lcd_writable:dir { getattr ioctl lock open read search watch watch_reads };
+allow system_app sysfs_lcd_writable:file { getattr ioctl lock map open read write append watch watch_reads };

@@ -117,6 +117,31 @@ index 9c08016..53fa0a8 100644
 -#else // __ANDROID_VNDK__
 -#error "This header is not visible to vendors"
 -#endif // __ANDROID_VNDK__
+diff --git a/libs/gui/BLASTBufferQueue.cpp b/libs/gui/BLASTBufferQueue.cpp
+index 05fbc14..8a0b643 100644
+--- a/libs/gui/BLASTBufferQueue.cpp
++++ b/libs/gui/BLASTBufferQueue.cpp
+@@ -1469,6 +1469,20 @@ status_t BufferReleaseReader::readBlocking(ReleaseCallbackId& outId, sp<Fence>&
+     do {
+         eventCount = epoll_pwait2(mEpollFd.get(), &event, 1 /*maxevents*/,
+                                   timespec ? &(*timespec) : nullptr, nullptr /*sigmask*/);
++        // epoll_pwait2() is a Linux 5.11+ syscall; this port runs 4.14, where it
++        // returns ENOSYS. The error path below is treated as an interrupted wait
++        // and the producer immediately calls us again, so a plain ENOSYS turns
++        // into a busy loop that emits thousands of ALOGE per second and burns
++        // CPU. Fall back to epoll_wait() with the timeout converted to ms.
++        if (eventCount == -1 && errno == ENOSYS) {
++            int timeoutMs = -1;
++            if (timespec) {
++                const long long ms = static_cast<long long>(timespec->tv_sec) * 1000 +
++                        (timespec->tv_nsec + 999999) / 1000000;
++                timeoutMs = static_cast<int>(ms);
++            }
++            eventCount = epoll_wait(mEpollFd.get(), &event, 1 /*maxevents*/, timeoutMs);
++        }
+     } while (eventCount == -1 && errno == EINTR);
+ 
+     if (eventCount == -1) {
 diff --git a/libs/ui/GraphicBufferMapper.cpp b/libs/ui/GraphicBufferMapper.cpp
 index 7b5a27d..3bc6a36 100644
 --- a/libs/ui/GraphicBufferMapper.cpp

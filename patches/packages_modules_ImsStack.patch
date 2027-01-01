@@ -17,3 +17,140 @@ index 12c1da3..818116b 100644
 +         value ImsStack's own README recommends for such devices. -->
 +    <bool name="config_imsstack_dedicated_bearer_qos_supported">false</bool>
  </resources>
+diff --git a/java/src/com/android/imsstack/enabler/media/audio/AudioSessionHandler.java b/java/src/com/android/imsstack/enabler/media/audio/AudioSessionHandler.java
+index f4c216a..fbb978f 100644
+--- a/java/src/com/android/imsstack/enabler/media/audio/AudioSessionHandler.java
++++ b/java/src/com/android/imsstack/enabler/media/audio/AudioSessionHandler.java
+@@ -119,6 +119,19 @@ public class AudioSessionHandler extends MediaState {
+     private int mCodecType;
+     private boolean mAnbrEnabled;
+     private DtmfToneGenerator mDtmfToneGenerator;
++    // beyond1q: give ImsMedia time to finish tearing down the previous call's
++    // audio graph before answering openSession. AAUDIO stop/close on this
++    // Samsung HAL can take longer than the shared 2500 ms constant when the
++    // call ends and the audio mode flips back; the previous session's close
++    // blocks the native AUDIO_REQUEST_EVENT thread that also serves
++    // openSession, so the 2500 ms wait expired and the call was dropped with
++    // ImsReasonInfo 401 CODE_MEDIA_INIT_FAILED.
++    private static final int OPEN_SESSION_WAIT_TIMEOUT = 6000;
++    // Set when openSession timed out, or a close arrived while open was still
++    // in flight. The late openSession success must then be closed instead of
++    // leaving a native session (and its AAudio mic stream) alive after the
++    // call is gone.
++    private boolean mCloseWhenOpened = false;
+ 
+     public AudioSessionHandler(IBaseContext context,
+             @NonNull MediaManagerHelper mediaManager, IMtcMediaInterface mtcMediaInterface) {
+@@ -231,6 +244,29 @@ public class AudioSessionHandler extends MediaState {
+         public void handleMessage(Message msg) {
+             ImsLog.d("messageType = " + msg.what);
+ 
++            // beyond1q: the call/close raced ahead of openSession. Close the
++            // late session (and discard its result) instead of letting it run
++            // forever and keep holding the microphone.
++            if (msg.what == MediaConstants.RESPONSE_OPEN_SESSION && mCloseWhenOpened) {
++                mCloseWhenOpened = false;
++                ImsMediaSession lateSession = (ImsMediaSession) msg.obj;
++                ImsLog.w("Late openSession response after close/timeout: result=" + msg.arg1
++                        + ", closing stale session");
++                closeSockets();
++                if (msg.arg1 == ImsMediaSession.RESULT_SUCCESS && lateSession != null) {
++                    mAudioSession = (ImsAudioSession) lateSession;
++                    setMediaState(MEDIA_STATE_CLOSED);
++                    mMediaManager.closeSession(lateSession);
++                    mAudioMessageHandler.sendEmptyMessageDelayed(
++                            MediaConstants.RESPONSE_SESSION_CLOSED_TIMEOUT,
++                            MediaConstants.RESPONSE_WAIT_TIMEOUT);
++                } else {
++                    mAudioSession = null;
++                    setMediaState(MEDIA_STATE_IDLE);
++                }
++                return;
++            }
++
+             if (isClosed() && MediaSessionUtils.isDiscardRequired(msg.what)) {
+                 ImsLog.w("Session=" + getAudioSessionId() + " is closing, discard request: "
+                         + msg.what);
+@@ -238,25 +274,40 @@ public class AudioSessionHandler extends MediaState {
+             }
+ 
+             // Till open session response is received, handling other commands has to wait
++            boolean openTimedOut = false;
+             try {
+                 synchronized (mLock) {
+                     if (mAudioSession == null && MediaSessionUtils.isWaitRequired(msg.what)) {
+                         ImsLog.d(Thread.currentThread().getName()
+                                 + " is waiting for Audio openSession response");
+-                        mLock.wait(MediaConstants.RESPONSE_WAIT_TIMEOUT);
++                        mLock.wait(OPEN_SESSION_WAIT_TIMEOUT);
+                         if (mAudioSession == null) {
+-                            ImsLog.e("Audio openSession response timeout");
+-                            handleOpenSessionResponse(null, ImsMediaSession.RESULT_NOT_READY);
+-                            return;
++                            openTimedOut = true;
++                        } else {
++                            ImsLog.d(Thread.currentThread().getName()
++                                    + " received Audio openSession response");
+                         }
+-                        ImsLog.d(Thread.currentThread().getName()
+-                                + " received Audio openSession response");
+                     }
+                 }
+             } catch (InterruptedException ie) {
+                 ImsLog.e("unexpectedly interrupted while waiting" + ie.getMessage());
+             }
+ 
++            if (openTimedOut) {
++                ImsLog.e("Audio openSession response timeout");
++                mCloseWhenOpened = true;
++                closeSockets();
++                handleOpenSessionResponse(null, ImsMediaSession.RESULT_NOT_READY);
++                setMediaState(MEDIA_STATE_CLOSED);
++                // Drop the rest of this failed call's media queue (each entry
++                // would wait and time out again).
++                mAudioMessageHandler.removeCallbacksAndMessages(null);
++                mAudioMessageHandler.sendEmptyMessageDelayed(
++                        MediaConstants.RESPONSE_SESSION_CLOSED_TIMEOUT,
++                        OPEN_SESSION_WAIT_TIMEOUT);
++                return;
++            }
++
+             switch (msg.what) {
+                 case MediaConstants.REQUEST_OPEN_SESSION:
+                 {
+@@ -763,6 +814,7 @@ public class AudioSessionHandler extends MediaState {
+     private void handleAudioOpenSession(String localIpAddress, int localPortNumber) {
+ 
+         mCodecType = UNUSED;
++        mCloseWhenOpened = false;
+ 
+         if (mAudioSession == null) {
+             resetQosCallbackRetry();
+@@ -831,6 +883,19 @@ public class AudioSessionHandler extends MediaState {
+                     MediaConstants.RESPONSE_SESSION_CLOSED_TIMEOUT,
+                     MediaConstants.RESPONSE_WAIT_TIMEOUT);
+             mCodecType = UNUSED;
++        } else if (isOpening()) {
++            // beyond1q: close arrived before ImsMedia answered openSession.
++            // Previously this was a silent no-op and the session that opened
++            // later stayed alive (holding the mic) with no owner. Mark it for
++            // immediate close when the open response arrives.
++            ImsLog.w("Close requested while openSession is in flight; closing on response");
++            mCloseWhenOpened = true;
++            closeSockets();
++            setMediaState(MEDIA_STATE_CLOSED);
++            mAudioMessageHandler.sendEmptyMessageDelayed(
++                    MediaConstants.RESPONSE_SESSION_CLOSED_TIMEOUT,
++                    MediaConstants.RESPONSE_WAIT_TIMEOUT);
++            mCodecType = UNUSED;
+         }
+     }
+ 
+@@ -1091,6 +1156,7 @@ public class AudioSessionHandler extends MediaState {
+     }
+ 
+     private void handleAudioDisconnection() {
++        mCloseWhenOpened = false;
+         if (mAudioSessionCallbackHandler != null) {
+             mAudioSessionCallbackHandler.nofityMediaDetach();
+         }

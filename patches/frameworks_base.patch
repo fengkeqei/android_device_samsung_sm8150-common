@@ -1,3 +1,37 @@
+diff --git a/cmds/bootanimation/BootAnimation.cpp b/cmds/bootanimation/BootAnimation.cpp
+index 29768246d..e3d667463 100644
+--- a/cmds/bootanimation/BootAnimation.cpp
++++ b/cmds/bootanimation/BootAnimation.cpp
+@@ -47,6 +47,7 @@
+ #include <android-base/properties.h>
+ 
+ #include <ui/DisplayMode.h>
++#include <ui/DisplayState.h>
+ #include <ui/PixelFormat.h>
+ #include <ui/Rect.h>
+ #include <ui/Region.h>
+@@ -1761,6 +1762,21 @@ void BootAnimation::processDisplayEvents() {
+     // This will poll mDisplayEventReceiver and if there are new events it'll call
+     // displayEventCallback synchronously.
+     mLooper->pollOnce(0);
++
++    // beyond1q: logical resolution switching (wm size / forced display size)
++    // changes the layer stack size without a HWC mode change or hotplug event.
++    // Follow the current layer stack size so the boot surface matches the
++    // display projection instead of being enlarged/shifted during boot.
++    for (auto& display : mDisplays) {
++        ui::DisplayState state;
++        if (SurfaceComposerClient::getDisplayState(display.displayToken, &state) == NO_ERROR) {
++            const int w = state.layerStackSpaceRect.width;
++            const int h = state.layerStackSpaceRect.height;
++            if (w > 0 && h > 0 && (w != display.width || h != display.height)) {
++                resizeSurface(w, h, display);
++            }
++        }
++    }
+ }
+ 
+ void BootAnimation::handleViewport(nsecs_t timestep, const Display& display) {
 diff --git a/core/java/android/app/ActivityManager.java b/core/java/android/app/ActivityManager.java
 index 6197519c1..ef2d50aa8 100644
 --- a/core/java/android/app/ActivityManager.java
@@ -1131,7 +1165,7 @@ index 1582da37a..7d1e476e0 100644
  
      override fun setCustomizerAnimating(animating: Boolean) {
 diff --git a/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt b/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
-index 516a7ad92..fe8d68d8a 100644
+index 516a7ad92..03bc71a15 100644
 --- a/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
 +++ b/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
 @@ -23,6 +23,11 @@ import android.app.PendingIntent
@@ -1179,7 +1213,7 @@ index 516a7ad92..fe8d68d8a 100644
          configurationController.removeCallback(configurationControllerListener)
          demoModeController.removeCallback(demoModeReceiver)
          statusBarIconController.removeIconGroup(iconManager)
-@@ -566,6 +579,70 @@ constructor(
+@@ -566,6 +579,74 @@ constructor(
          }
      }
  
@@ -1187,11 +1221,15 @@ index 516a7ad92..fe8d68d8a 100644
 +    // KeyguardStatusBarView 同一 key)。下拉 QS 头部的行位置也跟随它, 与普通状态栏对齐。
 +    private fun getUserOffset(): Int =
 +        try {
-+            Math.max(
-+                0,
-+                Settings.Global.getInt(
-+                    context.contentResolver, "status_bar_padding_top_px", 20
-+                ),
++            val metrics = context.resources.displayMetrics
++            val scale = Math.min(metrics.widthPixels, metrics.heightPixels) / 1440f
++            Math.round(
++                Math.max(
++                    0,
++                    Settings.Global.getInt(
++                        context.contentResolver, "status_bar_padding_top_px", 12
++                    ),
++                ) * scale
 +            )
 +        } catch (e: Exception) {
 +            20
@@ -1250,7 +1288,7 @@ index 516a7ad92..fe8d68d8a 100644
      private fun updateConstraintsForInsets(view: MotionLayout, insets: WindowInsets) {
          val insetsProvider = statusBarContentInsetsProvider ?: return
          val cutout = insets.displayCutout.also { this.cutout = it }
-@@ -602,6 +679,7 @@ constructor(
+@@ -602,6 +683,7 @@ constructor(
  
          view.setPadding(view.paddingLeft, sbInsets.top, view.paddingRight, view.paddingBottom)
          view.updateAllConstraints(changes)
@@ -1259,7 +1297,7 @@ index 516a7ad92..fe8d68d8a 100644
      }
  
 diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/KeyguardStatusBarView.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/KeyguardStatusBarView.java
-index 83e5db4db..e54172747 100644
+index 83e5db4db..44634bd6c 100644
 --- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/KeyguardStatusBarView.java
 +++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/KeyguardStatusBarView.java
 @@ -21,13 +21,17 @@ import static com.android.systemui.util.Utils.getStatusBarHeaderHeightKeyguard;
@@ -1280,7 +1318,7 @@ index 83e5db4db..e54172747 100644
  import android.util.AttributeSet;
  import android.util.TypedValue;
  import android.view.DisplayCutout;
-@@ -153,6 +157,51 @@ public class KeyguardStatusBarView extends RelativeLayout {
+@@ -153,6 +157,55 @@ public class KeyguardStatusBarView extends RelativeLayout {
          StatusBarUserChipViewBinder.bind(mUserSwitcherContainer, viewModel);
      }
  
@@ -1290,8 +1328,12 @@ index 83e5db4db..e54172747 100644
 +        try {
 +            // 40px = 原厂 OneUI 的状态栏内容位置 (用户实测对齐挖孔下沿)
 +            // 150px 栏高下 20px 为原厂信号位置 (用户实测)
-+            return Math.max(0, Settings.Global.getInt(
-+                    c.getContentResolver(), "status_bar_padding_top_px", 20));
++            // Stored in 1440p px; scale with logical width for 1080p/720p modes.
++            final int w = Math.min(c.getResources().getDisplayMetrics().widthPixels,
++                    c.getResources().getDisplayMetrics().heightPixels);
++            final float scale = w / 1440f;
++            return Math.round(Math.max(0, Settings.Global.getInt(
++                    c.getContentResolver(), "status_bar_padding_top_px", 12)) * scale);
 +        } catch (Exception e) {
 +            return 0;
 +        }
@@ -1332,7 +1374,7 @@ index 83e5db4db..e54172747 100644
      @Override
      protected void onConfigurationChanged(Configuration newConfig) {
          super.onConfigurationChanged(newConfig);
-@@ -167,12 +216,7 @@ public class KeyguardStatusBarView extends RelativeLayout {
+@@ -167,12 +220,7 @@ public class KeyguardStatusBarView extends RelativeLayout {
          updateSystemIconsLayoutParams();
  
          // mStatusIconArea
@@ -1347,7 +1389,7 @@ index 83e5db4db..e54172747 100644
          // mStatusIconContainer
          mStatusIconContainer.setPaddingRelative(
 diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
-index 28621e1b0..c9fa96e1d 100644
+index 28621e1b0..12f500993 100644
 --- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
 +++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
 @@ -18,10 +18,14 @@ package com.android.systemui.statusbar.phone;
@@ -1365,7 +1407,7 @@ index 28621e1b0..c9fa96e1d 100644
  import android.util.AttributeSet;
  import android.util.Log;
  import android.view.DisplayCutout;
-@@ -130,9 +134,33 @@ public class PhoneStatusBarView extends FrameLayout {
+@@ -130,9 +134,37 @@ public class PhoneStatusBarView extends FrameLayout {
          updateResources();
      }
  
@@ -1378,8 +1420,12 @@ index 28621e1b0..c9fa96e1d 100644
 +        try {
 +            // 40px = 原厂 OneUI 的状态栏内容位置 (用户实测对齐挖孔下沿)
 +            // 150px 栏高下 20px 为原厂信号位置 (用户实测)
-+            return Math.max(0, Settings.Global.getInt(
-+                    c.getContentResolver(), "status_bar_padding_top_px", 20));
++            // Stored in 1440p px; scale with logical width for 1080p/720p modes.
++            final int w = Math.min(c.getResources().getDisplayMetrics().widthPixels,
++                    c.getResources().getDisplayMetrics().heightPixels);
++            final float scale = w / 1440f;
++            return Math.round(Math.max(0, Settings.Global.getInt(
++                    c.getContentResolver(), "status_bar_padding_top_px", 12)) * scale);
 +        } catch (Exception e) {
 +            return 0;
 +        }
@@ -1399,7 +1445,7 @@ index 28621e1b0..c9fa96e1d 100644
          if (updateDisplayParameters()) {
              updateLayoutForCutout();
              updateWindowHeight();
-@@ -142,6 +170,10 @@ public class PhoneStatusBarView extends FrameLayout {
+@@ -142,6 +174,10 @@ public class PhoneStatusBarView extends FrameLayout {
      @Override
      protected void onDetachedFromWindow() {
          super.onDetachedFromWindow();
@@ -1410,7 +1456,7 @@ index 28621e1b0..c9fa96e1d 100644
          mDisplayCutout = null;
      }
  
-@@ -335,7 +367,7 @@ public class PhoneStatusBarView extends FrameLayout {
+@@ -335,7 +371,7 @@ public class PhoneStatusBarView extends FrameLayout {
  
          findViewById(R.id.status_bar_contents).setPaddingRelative(
                  statusBarPaddingStart,
@@ -1420,7 +1466,7 @@ index 28621e1b0..c9fa96e1d 100644
                  0);
  
 diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java
-index 7e21e55cb..3fa384e64 100644
+index 7e21e55cb..7c7e10cbf 100644
 --- a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java
 +++ b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java
 @@ -28,13 +28,17 @@ import static com.android.systemui.util.leak.RotationUtils.ROTATION_SEASCAPE;
@@ -1441,7 +1487,7 @@ index 7e21e55cb..3fa384e64 100644
  import android.util.Log;
  import android.view.Display;
  import android.view.DisplayCutout;
-@@ -102,6 +106,19 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController
+@@ -102,6 +106,23 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController
      private final WindowManager.LayoutParams mLpChanged;
      private final Binder mInsetsSourceOwner = new Binder();
  
@@ -1451,8 +1497,12 @@ index 7e21e55cb..3fa384e64 100644
 +        try {
 +            // 40px = 原厂 OneUI 的状态栏内容位置 (用户实测对齐挖孔下沿)
 +            // 150px 栏高下 20px 为原厂信号位置 (用户实测)
-+            return Math.max(0, Settings.Global.getInt(
-+                    c.getContentResolver(), "status_bar_padding_top_px", 20));
++            // Stored in 1440p px; scale with logical width for 1080p/720p modes.
++            final int w = Math.min(c.getResources().getDisplayMetrics().widthPixels,
++                    c.getResources().getDisplayMetrics().heightPixels);
++            final float scale = w / 1440f;
++            return Math.round(Math.max(0, Settings.Global.getInt(
++                    c.getContentResolver(), "status_bar_padding_top_px", 12)) * scale);
 +        } catch (Exception e) {
 +            return 0;
 +        }
@@ -1461,7 +1511,7 @@ index 7e21e55cb..3fa384e64 100644
      private final ConfigurationController.ConfigurationListener mConfigurationListener =
              new ConfigurationController.ConfigurationListener() {
                  @Override
-@@ -124,6 +141,14 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController
+@@ -124,6 +145,14 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController
              @StatusBarWindowLog LogBuffer logBuffer,
              @Assisted int displayId) {
          mContext = context;
@@ -1536,6 +1586,27 @@ index ebc1eef1c..ece058bee 100644
 +
      private void completeUnlockUser(int userId) {
          onKeyguardStateChanged(false);
+ 
+diff --git a/services/core/java/com/android/server/am/CachedAppOptimizer.java b/services/core/java/com/android/server/am/CachedAppOptimizer.java
+index a6cba02fa..22b3c0a9c 100644
+--- a/services/core/java/com/android/server/am/CachedAppOptimizer.java
++++ b/services/core/java/com/android/server/am/CachedAppOptimizer.java
+@@ -305,7 +305,15 @@ public class CachedAppOptimizer {
+     @VisibleForTesting static final long DEFAULT_FREEZER_BINDER_DIVISOR = 4;
+     @VisibleForTesting static final int DEFAULT_FREEZER_BINDER_OFFSET = 500;
+     @VisibleForTesting static final long DEFAULT_FREEZER_BINDER_THRESHOLD = 1_000;
+-    @VisibleForTesting static final boolean DEFAULT_FREEZER_BINDER_CALLBACK_ENABLED = true;
++    // beyond1q: default OFF. When enabled, CachedAppOptimizer.binderError() ->
++    // hasFrozenTombstoneProcess() acquires ActivityManagerProcLock while the caller
++    // (a WMS binder thread handling dispatchAppVisibility to a frozen app) still holds
++    // WindowManagerGlobalLock. AMS app-death handling takes the same two locks in the
++    // opposite order (mProcLock -> WindowManagerGlobalLock), so the two deadlock and
++    // the Watchdog kills system_server. Returning early here (callback disabled) skips
++    // the mProcLock acquisition and removes the lock inversion; the cgroup freezer and
++    // binder BR_FROZEN_REPLY path are unaffected, so cached-app freezing still works.
++    @VisibleForTesting static final boolean DEFAULT_FREEZER_BINDER_CALLBACK_ENABLED = false;
+     @VisibleForTesting static final long DEFAULT_FREEZER_BINDER_CALLBACK_THROTTLE = 10_000L;
+     @VisibleForTesting static final int DEFAULT_FREEZER_BINDER_ASYNC_THRESHOLD = 1_024;
  
 diff --git a/services/core/java/com/android/server/policy/DeviceStateProviderImpl.java b/services/core/java/com/android/server/policy/DeviceStateProviderImpl.java
 index a755ee1cd..6558765a6 100644

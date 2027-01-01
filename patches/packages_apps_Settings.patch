@@ -1,0 +1,721 @@
+diff --git a/res/values-zh-rCN/strings.xml b/res/values-zh-rCN/strings.xml
+index cf32ccb..fd1d27b 100644
+--- a/res/values-zh-rCN/strings.xml
++++ b/res/values-zh-rCN/strings.xml
+@@ -1392,6 +1392,9 @@
+     <string name="auto_rotate_switch_face_based" msgid="9116123744601564320">"人脸检测"</string>
+     <string name="auto_rotate_link_a11y" msgid="5146188567212233286">"详细了解自动屏幕旋转功能"</string>
+     <string name="screen_resolution_title" msgid="2690518693139811486">"屏幕分辨率"</string>
++    <string name="screen_resolution_category" translatable="false">"分辨率"</string>
++    <string name="dolby_atmos_title" translatable="false">"杜比全景声"</string>
++    <string name="dolby_atmos_summary" translatable="false">"杜比音效设置"</string>
+     <string name="screen_resolution_option_high" msgid="2617496842852992853">"高分辨率"</string>
+     <string name="screen_resolution_option_full" msgid="4456839315039000517">"最大分辨率"</string>
+     <string name="screen_resolution_footer" msgid="1230761249204935717">"最大分辨率会增加耗电量。切换分辨率可能会导致一些应用重启。"</string>
+diff --git a/res/values/config.xml b/res/values/config.xml
+index 3a8f8ab..7c423b6 100644
+--- a/res/values/config.xml
++++ b/res/values/config.xml
+@@ -684,8 +684,9 @@
+ 
+     <!-- The option list for switch screen resolution -->
+     <string-array name="config_screen_resolution_options_strings" translatable="false">
+-        <item>@string/screen_resolution_option_high</item>
+-        <item>@string/screen_resolution_option_full</item>
++        <item>@string/screen_resolution_option_720p</item>
++        <item>@string/screen_resolution_option_1080p</item>
++        <item>@string/screen_resolution_option_2k</item>
+     </string-array>
+ 
+     <!-- Whether to aggregate for network selection list-->
+diff --git a/res/values/strings.xml b/res/values/strings.xml
+index 30d79af..9c59e0a 100644
+--- a/res/values/strings.xml
++++ b/res/values/strings.xml
+@@ -3203,6 +3203,13 @@
+     <string name="screen_resolution_option_high">High resolution</string>
+     <!-- Display settings screen, screen resolution option for full resolution [CHAR LIMIT=45] -->
+     <string name="screen_resolution_option_full">Max resolution</string>
++    <!-- beyond1q software-simulated resolution tiers -->
++    <string name="screen_resolution_category">Resolution</string>
++    <string name="dolby_atmos_title">Dolby Atmos</string>
++    <string name="dolby_atmos_summary">Dolby sound effect settings</string>
++    <string name="screen_resolution_option_720p">720p</string>
++    <string name="screen_resolution_option_1080p">1080p</string>
++    <string name="screen_resolution_option_2k">2K</string>
+     <!-- The footer message for switch screen resolution [CHAR LIMIT=NONE] -->
+     <string name="screen_resolution_footer">Max resolution uses more of your battery. Switching your resolution may cause some apps to restart.</string>
+     <!-- Screen resolution a11y message announced to replace 'x' in entry e.g. 600 by 800 [CHAR LIMIT=NONE] -->
+diff --git a/res/xml/display_settings.xml b/res/xml/display_settings.xml
+index 48393a3..610a233 100644
+--- a/res/xml/display_settings.xml
++++ b/res/xml/display_settings.xml
+@@ -52,6 +52,19 @@
+ 
+     </PreferenceCategory>
+ 
++    <!-- beyond1q: standalone resolution section right below brightness -->
++    <PreferenceCategory
++        android:key="category_screen_resolution"
++        android:title="@string/screen_resolution_category"
++        android:order="-195">
++        <Preference
++            android:key="screen_resolution"
++            android:title="@string/screen_resolution_title"
++            android:fragment="com.android.settings.display.ScreenResolutionFragment"
++            settings:keywords="@string/keywords_screen_resolution"
++            settings:controller="com.android.settings.display.ScreenResolutionController"/>
++    </PreferenceCategory>
++
+     <PreferenceCategory
+         android:key="category_lock_display"
+         android:title="@string/category_name_lock_display"
+@@ -180,13 +193,6 @@
+             settings:keywords="@string/keywords_auto_rotate"
+             settings:controller="com.android.settings.display.DeviceStateAutoRotateOverviewController"/>
+ 
+-        <Preference
+-            android:key="screen_resolution"
+-            android:title="@string/screen_resolution_title"
+-            android:fragment="com.android.settings.display.ScreenResolutionFragment"
+-            settings:keywords="@string/keywords_screen_resolution"
+-            settings:controller="com.android.settings.display.ScreenResolutionController"/>
+-
+         <Preference
+             android:key="refresh_rate"
+             android:title="@string/refresh_rate_title"
+diff --git a/res/xml/sound_settings.xml b/res/xml/sound_settings.xml
+index 63b7d1d..4bd7615 100644
+--- a/res/xml/sound_settings.xml
++++ b/res/xml/sound_settings.xml
+@@ -154,6 +154,17 @@
+         android:key="audio_category"
+         android:order="-120"
+         android:title="@string/sound_audio_category_title">
++        <!-- beyond1q: Dolby Atmos entry (LunarisDolby control app) -->
++        <Preference
++            android:key="dolby_atmos"
++            android:title="@string/dolby_atmos_title"
++            android:summary="@string/dolby_atmos_summary"
++            android:order="-110">
++            <intent
++                android:targetPackage="org.lunaris.dolby"
++                android:targetClass="org.lunaris.dolby.ui.DolbyActivity" />
++        </Preference>
++
+         <!-- Live Caption -110 and Now Playing -105-->
+ 
+         <!-- Spatial audio -->
+diff --git a/src/com/android/settings/display/ScreenResolutionController.java b/src/com/android/settings/display/ScreenResolutionController.java
+index a3433d4..a365f56 100644
+--- a/src/com/android/settings/display/ScreenResolutionController.java
++++ b/src/com/android/settings/display/ScreenResolutionController.java
+@@ -21,30 +21,34 @@ import android.graphics.Point;
+ import android.hardware.display.DisplayManager;
+ import android.util.Log;
+ import android.view.Display;
++import android.view.DisplayInfo;
+ 
+ import androidx.annotation.VisibleForTesting;
+ 
+ import com.android.settings.R;
+ import com.android.settings.core.BasePreferenceController;
+ 
+-import java.util.ArrayList;
+-import java.util.Collections;
+-import java.util.HashSet;
+-import java.util.List;
++import java.util.LinkedHashSet;
+ import java.util.Set;
+ 
+-/** Controller that switch the screen resolution. */
++/** Controller for the three software-simulated screen resolution tiers. */
+ public class ScreenResolutionController extends BasePreferenceController {
+     private static final String TAG = "ScreenResolutionController";
+     static final int HIGHRESOLUTION_IDX = 0;
+     static final int FULLRESOLUTION_IDX = 1;
+ 
+-    private Display mDisplay;
++    // beyond1q: panel timing stays at native 1440x3040; these are logical
++    // resolutions scaled by SurfaceFlinger/display projection. Keeping the
++    // hardware mode fixed avoids the DSI DMS switch which garbles the panel.
++    static final int[] TIER_WIDTHS = {720, 1080, 1440};
++    static final int[] TIER_HEIGHTS = {1520, 2280, 3040};
++    static final int[] TIER_DENSITIES = {230, 345, 460};
++
++    private static final int NATIVE_WIDTH = 1440;
++    private static final int NATIVE_HEIGHT = 3040;
++
++    private final Display mDisplay;
+     private Set<Point> mSupportedResolutions = null;
+-    private int mHighWidth = 0;
+-    private int mFullWidth = 0;
+-    private int mHighHeight = 0;
+-    private int mFullHeight = 0;
+ 
+     public ScreenResolutionController(Context context, String key) {
+         super(context, key);
+@@ -55,55 +59,52 @@ public class ScreenResolutionController extends BasePreferenceController {
+         initSupportedResolutionData();
+     }
+ 
+-    /**
+-     * Initialize the resolution data. So far, we support two resolution switching. Save the width
+-     * and the height for high resolution and full resolution.
+-     */
+     private void initSupportedResolutionData() {
+-        // Collect and filter the resolutions
+-        Set<Point> resolutions = new HashSet<>();
+-        for (Display.Mode mode : getSupportedModes()) {
+-            resolutions.add(new Point(mode.getPhysicalWidth(), mode.getPhysicalHeight()));
++        Set<Point> resolutions = new LinkedHashSet<>();
++        for (int i = 0; i < TIER_WIDTHS.length; i++) {
++            resolutions.add(new Point(TIER_WIDTHS[i], TIER_HEIGHTS[i]));
+         }
+         mSupportedResolutions = resolutions;
++    }
+ 
+-        // Get the width and height for high resolution and full resolution
+-        List<Point> resolutionList = new ArrayList<>(resolutions);
+-        if (resolutionList == null || resolutionList.size() != 2) {
+-            Log.e(TAG, "No support");
+-            return;
++    static int indexOfWidth(int width) {
++        for (int i = 0; i < TIER_WIDTHS.length; i++) {
++            if (TIER_WIDTHS[i] == width) {
++                return i;
++            }
+         }
+-
+-        Collections.sort(resolutionList, (p1, p2) -> p1.x * p1.y - p2.x * p2.y);
+-        mHighWidth = resolutionList.get(HIGHRESOLUTION_IDX).x;
+-        mHighHeight = resolutionList.get(HIGHRESOLUTION_IDX).y;
+-        mFullWidth = resolutionList.get(FULLRESOLUTION_IDX).x;
+-        mFullHeight = resolutionList.get(FULLRESOLUTION_IDX).y;
++        return -1;
+     }
+ 
+-    /** Return true if the device contains two (or more) resolutions. */
++    /** Return true if this is the native 1440x3040 panel. */
+     protected boolean checkSupportedResolutions() {
+-        return getHighWidth() != 0 && getFullWidth() != 0;
++        for (Display.Mode mode : getSupportedModes()) {
++            if (mode.getPhysicalWidth() == NATIVE_WIDTH
++                    && mode.getPhysicalHeight() == NATIVE_HEIGHT) {
++                return true;
++            }
++        }
++        Log.w(TAG, "No native 1440x3040 mode found");
++        return false;
+     }
+ 
+     @Override
+     public int getAvailabilityStatus() {
+-        return (checkSupportedResolutions()) ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
++        return checkSupportedResolutions() ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
+     }
+ 
+     @Override
+     public CharSequence getSummary() {
+-        String summary = null;
+         int width = getDisplayWidth();
+-        if (width == mHighWidth) {
+-            summary = mContext.getString(R.string.screen_resolution_option_high);
+-        } else if (width == mFullWidth) {
+-            summary = mContext.getString(R.string.screen_resolution_option_full);
+-        } else {
+-            summary = mContext.getString(R.string.screen_resolution_title);
++        int index = indexOfWidth(width);
++        if (index >= 0) {
++            String[] options = mContext.getResources()
++                    .getStringArray(R.array.config_screen_resolution_options_strings);
++            if (index < options.length) {
++                return options[index];
++            }
+         }
+-
+-        return summary;
++        return mContext.getString(R.string.screen_resolution_title);
+     }
+ 
+     /** Return all supported resolutions of the device. */
+@@ -113,26 +114,30 @@ public class ScreenResolutionController extends BasePreferenceController {
+ 
+     /** Return the high resolution width of the device. */
+     public int getHighWidth() {
+-        return this.mHighWidth;
++        return TIER_WIDTHS[HIGHRESOLUTION_IDX];
+     }
+ 
+     /** Return the full resolution width of the device. */
+     public int getFullWidth() {
+-        return this.mFullWidth;
++        return TIER_WIDTHS[FULLRESOLUTION_IDX];
+     }
+ 
+     /** Return the high resolution height of the device. */
+     public int getHighHeight() {
+-        return this.mHighHeight;
++        return TIER_HEIGHTS[HIGHRESOLUTION_IDX];
+     }
+ 
+     /** Return the full resolution height of the device. */
+     public int getFullHeight() {
+-        return this.mFullHeight;
++        return TIER_HEIGHTS[FULLRESOLUTION_IDX];
+     }
+ 
+     @VisibleForTesting
+     public int getDisplayWidth() {
++        DisplayInfo info = new DisplayInfo();
++        if (mDisplay.getDisplayInfo(info)) {
++            return info.logicalWidth;
++        }
+         return mDisplay.getMode().getPhysicalWidth();
+     }
+ 
+diff --git a/src/com/android/settings/display/ScreenResolutionFragment.java b/src/com/android/settings/display/ScreenResolutionFragment.java
+index 224a6f3..47e5332 100644
+--- a/src/com/android/settings/display/ScreenResolutionFragment.java
++++ b/src/com/android/settings/display/ScreenResolutionFragment.java
+@@ -22,13 +22,16 @@ import android.content.res.Resources;
+ import android.graphics.Point;
+ import android.graphics.drawable.Drawable;
+ import android.hardware.display.DisplayManager;
++import android.os.RemoteException;
++import android.os.UserHandle;
+ import android.provider.Settings;
+ import android.text.SpannableString;
+-import android.text.TextUtils;
+ import android.util.Log;
+ import android.view.Display;
++import android.view.DisplayInfo;
++import android.view.IWindowManager;
++import android.view.WindowManagerGlobal;
+ 
+-import androidx.annotation.Nullable;
+ import androidx.annotation.VisibleForTesting;
+ import androidx.preference.PreferenceScreen;
+ 
+@@ -37,7 +40,6 @@ import com.android.settings.Utils;
+ import com.android.settings.core.instrumentation.SettingsStatsLog;
+ import com.android.settings.search.BaseSearchIndexProvider;
+ import com.android.settings.widget.RadioButtonPickerFragment;
+-import com.android.settingslib.display.DisplayDensityUtils;
+ import com.android.settingslib.search.SearchIndexable;
+ import com.android.settingslib.widget.CandidateInfo;
+ import com.android.settingslib.widget.FooterPreference;
+@@ -47,9 +49,8 @@ import com.android.settingslib.widget.SelectorWithWidgetPreference;
+ import java.util.ArrayList;
+ import java.util.List;
+ import java.util.Set;
+-import java.util.concurrent.atomic.AtomicInteger;
+ 
+-/** Preference fragment used for switch screen resolution */
++/** Preference fragment used for switching the three software-simulated resolutions. */
+ @SearchIndexable
+ public class ScreenResolutionFragment extends RadioButtonPickerFragment {
+     private static final String TAG = "ScreenResolution";
+@@ -63,10 +64,6 @@ public class ScreenResolutionFragment extends RadioButtonPickerFragment {
+     private SpannableString[] mScreenResolutionSummaries;
+ 
+     private IllustrationPreference mImagePreference;
+-    private DisplayObserver mDisplayObserver;
+-
+-    private int mHighWidth;
+-    private int mFullWidth;
+ 
+     @Override
+     public void onAttach(Context context) {
+@@ -78,21 +75,18 @@ public class ScreenResolutionFragment extends RadioButtonPickerFragment {
+         mScreenResolutionOptions =
+                 mResources.getStringArray(R.array.config_screen_resolution_options_strings);
+         mImagePreference = new IllustrationPreference(context);
+-        mDisplayObserver = new DisplayObserver(context);
+         ScreenResolutionController controller =
+                 new ScreenResolutionController(context, SCREEN_RESOLUTION_KEY);
+         mResolutions = controller.getAllSupportedResolutions();
+-        mHighWidth = controller.getHighWidth();
+-        mFullWidth = controller.getFullWidth();
+-        Log.i(TAG, "mHighWidth:" + mHighWidth + "mFullWidth:" + mFullWidth);
+         mScreenResolutionSummaries =
+-                new SpannableString[] {
+-                    getResolutionSpannable(mHighWidth, controller.getHighHeight()),
+-                    getResolutionSpannable(mFullWidth, controller.getFullHeight())
+-                };
++                new SpannableString[ScreenResolutionController.TIER_WIDTHS.length];
++        for (int i = 0; i < mScreenResolutionSummaries.length; i++) {
++            mScreenResolutionSummaries[i] = getResolutionSpannable(
++                    ScreenResolutionController.TIER_WIDTHS[i],
++                    ScreenResolutionController.TIER_HEIGHTS[i]);
++        }
+     }
+ 
+-
+     private SpannableString getResolutionSpannable(int width, int height) {
+         String resolutionString = width + " x " + height;
+         String accessibleText = mResources.getString(
+@@ -134,7 +128,9 @@ public class ScreenResolutionFragment extends RadioButtonPickerFragment {
+     protected List<? extends CandidateInfo> getCandidates() {
+         final List<ScreenResolutionCandidateInfo> candidates = new ArrayList<>();
+ 
+-        for (int i = 0; i < mScreenResolutionOptions.length; i++) {
++        final int count = Math.min(mScreenResolutionOptions.length,
++                mScreenResolutionSummaries.length);
++        for (int i = 0; i < count; i++) {
+             candidates.add(
+                     new ScreenResolutionCandidateInfo(
+                             mScreenResolutionOptions[i],
+@@ -154,7 +150,6 @@ public class ScreenResolutionFragment extends RadioButtonPickerFragment {
+                         resolution.x, resolution.y, getDisplayMode().getRefreshRate());
+             }
+         }
+-
+         return getDisplayMode();
+     }
+ 
+@@ -164,30 +159,56 @@ public class ScreenResolutionFragment extends RadioButtonPickerFragment {
+         return mDefaultDisplay.getMode();
+     }
+ 
+-    /** Using display manager to set the display mode. */
++    private int getCurrentLogicalWidth() {
++        DisplayInfo info = new DisplayInfo();
++        if (mDefaultDisplay.getDisplayInfo(info)) {
++            return info.logicalWidth;
++        }
++        return getDisplayMode().getPhysicalWidth();
++    }
++
++    /**
++     * Switch the logical resolution through WindowManager forced size/density.
++     * The panel keeps its native 1440x3040 timing, so this never triggers the
++     * DSI DMS switch.
++     */
+     @VisibleForTesting
+     public void setDisplayMode(final int width) {
+-        Display.Mode mode = getPreferMode(width);
+-
+-        mDisplayObserver.startObserve();
++        final int index = ScreenResolutionController.indexOfWidth(width);
++        if (index < 0) {
++            Log.e(TAG, "Unsupported resolution width: " + width);
++            return;
++        }
++        final int height = ScreenResolutionController.TIER_HEIGHTS[index];
++        final int density = ScreenResolutionController.TIER_DENSITIES[index];
++        final Display.Mode mode = getPreferMode(width);
+ 
+-        /** For store settings globally. */
+-        /** TODO(b/259797244): Remove this once the atom is fully populated. */
+         Settings.System.putString(
+                 getContext().getContentResolver(),
+                 SCREEN_RESOLUTION,
+-                mode.getPhysicalWidth() + "x" + mode.getPhysicalHeight());
++                width + "x" + height);
+ 
+         try {
+-            /** Apply the resolution change. */
+-            Log.i(TAG, "setUserPreferredDisplayMode: " + mode);
+-            mDefaultDisplay.setUserPreferredDisplayMode(mode);
+-        } catch (Exception e) {
+-            Log.e(TAG, "setUserPreferredDisplayMode() failed", e);
++            final IWindowManager wm = WindowManagerGlobal.getWindowManagerService();
++            if (wm == null) {
++                Log.e(TAG, "WindowManagerService unavailable");
++                return;
++            }
++            if (index == ScreenResolutionController.TIER_WIDTHS.length - 1) {
++                // Native 2K tier: clear overrides instead of pinning 1440/460.
++                wm.clearForcedDisplaySize(Display.DEFAULT_DISPLAY);
++                wm.clearForcedDisplayDensityForUser(
++                        Display.DEFAULT_DISPLAY, UserHandle.myUserId());
++            } else {
++                wm.setForcedDisplaySize(Display.DEFAULT_DISPLAY, width, height);
++                wm.setForcedDisplayDensityForUser(
++                        Display.DEFAULT_DISPLAY, density, UserHandle.myUserId());
++            }
++        } catch (RemoteException e) {
++            Log.e(TAG, "Failed to switch resolution to " + width + "x" + height, e);
+             return;
+         }
+ 
+-        /** Send the atom after resolution changed successfully. */
+         SettingsStatsLog.write(
+                 SettingsStatsLog.USER_SELECTED_RESOLUTION,
+                 mDefaultDisplay.getUniqueId().hashCode(),
+@@ -198,27 +219,27 @@ public class ScreenResolutionFragment extends RadioButtonPickerFragment {
+     /** Get the key corresponding to the resolution. */
+     @VisibleForTesting
+     String getKeyForResolution(int width) {
+-        return width == mHighWidth
+-                ? mScreenResolutionOptions[ScreenResolutionController.HIGHRESOLUTION_IDX]
+-                : width == mFullWidth
+-                        ? mScreenResolutionOptions[ScreenResolutionController.FULLRESOLUTION_IDX]
+-                        : null;
++        final int index = ScreenResolutionController.indexOfWidth(width);
++        if (index >= 0 && index < mScreenResolutionOptions.length) {
++            return mScreenResolutionOptions[index];
++        }
++        return null;
+     }
+ 
+     /** Get the width corresponding to the resolution key. */
+     int getWidthForResoluitonKey(String key) {
+-        return mScreenResolutionOptions[ScreenResolutionController.HIGHRESOLUTION_IDX].equals(key)
+-                ? mHighWidth
+-                : mScreenResolutionOptions[ScreenResolutionController.FULLRESOLUTION_IDX].equals(
+-                    key)
+-                ? mFullWidth : -1;
++        for (int i = 0; i < mScreenResolutionOptions.length
++                && i < ScreenResolutionController.TIER_WIDTHS.length; i++) {
++            if (mScreenResolutionOptions[i].equals(key)) {
++                return ScreenResolutionController.TIER_WIDTHS[i];
++            }
++        }
++        return -1;
+     }
+ 
+     @Override
+     protected String getDefaultKey() {
+-        int physicalWidth = getDisplayMode().getPhysicalWidth();
+-
+-        return getKeyForResolution(physicalWidth);
++        return getKeyForResolution(getCurrentLogicalWidth());
+     }
+ 
+     @Override
+@@ -234,27 +255,14 @@ public class ScreenResolutionFragment extends RadioButtonPickerFragment {
+         return true;
+     }
+ 
+-    @Override
+-    public void onRadioButtonClicked(SelectorWithWidgetPreference selected) {
+-        String selectedKey = selected.getKey();
+-        int selectedWidth = getWidthForResoluitonKey(selectedKey);
+-        if (!mDisplayObserver.setPendingResolutionChange(selectedWidth)) {
+-            return;
+-        }
+-
+-        super.onRadioButtonClicked(selected);
+-    }
+-
+     /** Update the resolution image according display mode. */
+     private void updateIllustrationImage(IllustrationPreference preference) {
+-        String key = getDefaultKey();
+-
+-        if (TextUtils.equals(
+-                mScreenResolutionOptions[ScreenResolutionController.HIGHRESOLUTION_IDX], key)) {
+-            preference.setLottieAnimationResId(R.drawable.screen_resolution_high);
+-        } else if (TextUtils.equals(
+-                mScreenResolutionOptions[ScreenResolutionController.FULLRESOLUTION_IDX], key)) {
++        final int width = getCurrentLogicalWidth();
++        if (width == ScreenResolutionController.TIER_WIDTHS[
++                ScreenResolutionController.TIER_WIDTHS.length - 1]) {
+             preference.setLottieAnimationResId(R.drawable.screen_resolution_full);
++        } else {
++            preference.setLottieAnimationResId(R.drawable.screen_resolution_high);
+         }
+     }
+ 
+@@ -302,122 +310,9 @@ public class ScreenResolutionFragment extends RadioButtonPickerFragment {
+             new BaseSearchIndexProvider(R.xml.screen_resolution_settings) {
+                 @Override
+                 protected boolean isPageSearchEnabled(Context context) {
+-                    ScreenResolutionController mController =
++                    ScreenResolutionController controller =
+                             new ScreenResolutionController(context, SCREEN_RESOLUTION_KEY);
+-                    return mController.checkSupportedResolutions();
++                    return controller.checkSupportedResolutions();
+                 }
+             };
+-
+-    private static final class DisplayObserver implements DisplayManager.DisplayListener {
+-        private final @Nullable Context mContext;
+-        private int mDefaultDensity;
+-        private int mCurrentIndex;
+-        private AtomicInteger mPreviousWidth = new AtomicInteger(-1);
+-
+-        DisplayObserver(Context context) {
+-            mContext = context;
+-        }
+-
+-        public void startObserve() {
+-            if (mContext == null) {
+-                return;
+-            }
+-
+-            final DisplayDensityUtils density = new DisplayDensityUtils(mContext);
+-            final int currentIndex = density.getCurrentIndex();
+-            final int defaultDensity = density.getDefaultDensity();
+-
+-            if (density.getValues()[mCurrentIndex] == density.getDefaultDensity()) {
+-                return;
+-            }
+-
+-            mDefaultDensity = defaultDensity;
+-            mCurrentIndex = currentIndex;
+-            final DisplayManager dm = mContext.getSystemService(DisplayManager.class);
+-            dm.registerDisplayListener(this, null);
+-        }
+-
+-        public void stopObserve() {
+-            if (mContext == null) {
+-                return;
+-            }
+-
+-            final DisplayManager dm = mContext.getSystemService(DisplayManager.class);
+-            dm.unregisterDisplayListener(this);
+-        }
+-
+-        @Override
+-        public void onDisplayAdded(int displayId) {}
+-
+-        @Override
+-        public void onDisplayRemoved(int displayId) {}
+-
+-        @Override
+-        public void onDisplayChanged(int displayId) {
+-            if (displayId != Display.DEFAULT_DISPLAY) {
+-                return;
+-            }
+-
+-            if (!isDensityChanged() || !isResolutionChangeApplied()) {
+-                return;
+-            }
+-
+-            restoreDensity();
+-            stopObserve();
+-        }
+-
+-        private void restoreDensity() {
+-            final DisplayDensityUtils density = new DisplayDensityUtils(mContext);
+-            /* If current density is the same as a default density of other resolutions,
+-             * then mCurrentIndex may be out of boundary.
+-             */
+-            if (density.getValues().length <= mCurrentIndex) {
+-                mCurrentIndex = density.getCurrentIndex();
+-            }
+-            if (density.getValues()[mCurrentIndex] != density.getDefaultDensity()) {
+-                density.setForcedDisplayDensity(mCurrentIndex);
+-            }
+-
+-            mDefaultDensity = density.getDefaultDensity();
+-        }
+-
+-        private boolean isDensityChanged() {
+-            final DisplayDensityUtils density = new DisplayDensityUtils(mContext);
+-            if (density.getDefaultDensity() == mDefaultDensity) {
+-                return false;
+-            }
+-
+-            return true;
+-        }
+-
+-        private int getCurrentWidth() {
+-            final DisplayManager dm = mContext.getSystemService(DisplayManager.class);
+-            return dm.getDisplay(Display.DEFAULT_DISPLAY).getMode().getPhysicalWidth();
+-        }
+-
+-        private boolean setPendingResolutionChange(int selectedWidth) {
+-            int currentWidth = getCurrentWidth();
+-
+-            if (selectedWidth == currentWidth) {
+-                return false;
+-            }
+-            if (mPreviousWidth.get() != -1 && !isResolutionChangeApplied()) {
+-                return false;
+-            }
+-
+-            mPreviousWidth.set(currentWidth);
+-
+-            return true;
+-        }
+-
+-        private boolean isResolutionChangeApplied() {
+-            if (mPreviousWidth.get() == getCurrentWidth()) {
+-                return false;
+-            }
+-
+-            Log.i(TAG,
+-                    "resolution changed from " + mPreviousWidth.get() + " to " + getCurrentWidth());
+-            return true;
+-        }
+-    }
+ }
+diff --git a/src/com/android/settings/gestures/PowerMenuSettingsUtils.java b/src/com/android/settings/gestures/PowerMenuSettingsUtils.java
+index b110381..722f171 100644
+--- a/src/com/android/settings/gestures/PowerMenuSettingsUtils.java
++++ b/src/com/android/settings/gestures/PowerMenuSettingsUtils.java
+@@ -56,6 +56,7 @@ final class PowerMenuSettingsUtils {
+     private static final int LONG_PRESS_POWER_ASSISTANT_VALUE = 5; // Settings.Secure.ASSISTANT
+ 
+     private static final int KEY_CHORD_POWER_VOLUME_UP_GLOBAL_ACTIONS = 2;
++    private static final int KEY_CHORD_POWER_VOLUME_UP_MUTE_TOGGLE = 1;
+ 
+     private static final Uri POWER_BUTTON_LONG_PRESS_URI =
+             Settings.Global.getUriFor(POWER_BUTTON_LONG_PRESS_SETTING);
+@@ -113,14 +114,21 @@ final class PowerMenuSettingsUtils {
+                 context.getContentResolver(),
+                 POWER_BUTTON_LONG_PRESS_SETTING,
+                 LONG_PRESS_POWER_GLOBAL_ACTIONS)) {
+-            // We restore power + volume up buttons to the default action.
+-            int keyChordDefaultValue =
+-                    context.getResources()
+-                            .getInteger(KEY_CHORD_POWER_VOLUME_UP_DEFAULT_VALUE_RESOURCE);
++            // beyond1q: free the power + volume-up chord for the mute toggle when the
++            // device supports the hush gesture. AOSP restores the generic default
++            // (power menu), which leaves Settings' "Prevent ringing" switch
++            // permanently disabled because that switch only enables when the chord
++            // resolves to KEY_CHORD_POWER_VOLUME_UP_MUTE_TOGGLE.
++            final int keyChordValue =
++                    context.getResources().getBoolean(
++                            com.android.internal.R.bool.config_volumeHushGestureEnabled)
++                            ? KEY_CHORD_POWER_VOLUME_UP_MUTE_TOGGLE
++                            : context.getResources()
++                                    .getInteger(KEY_CHORD_POWER_VOLUME_UP_DEFAULT_VALUE_RESOURCE);
+             Settings.Global.putInt(
+                     context.getContentResolver(),
+                     KEY_CHORD_POWER_VOLUME_UP_SETTING,
+-                    keyChordDefaultValue);
++                    keyChordValue);
+             return true;
+         }
+         return false;
+diff --git a/src/com/android/settings/notification/SoundSettings.java b/src/com/android/settings/notification/SoundSettings.java
+index e0da708..89f90b8 100644
+--- a/src/com/android/settings/notification/SoundSettings.java
++++ b/src/com/android/settings/notification/SoundSettings.java
+@@ -19,6 +19,7 @@ package com.android.settings.notification;
+ import static android.app.admin.DevicePolicyResources.Strings.Settings.WORK_PROFILE_SOUND_SETTINGS_SECTION_HEADER;
+ 
+ import android.app.settings.SettingsEnums;
++import android.content.ComponentName;
+ import android.content.Context;
+ import android.content.Intent;
+ import android.os.Bundle;
+@@ -47,6 +48,7 @@ import com.android.settings.widget.UpdatableListPreferenceDialogFragment;
+ import com.android.settingslib.core.AbstractPreferenceController;
+ import com.android.settingslib.core.instrumentation.Instrumentable;
+ import com.android.settingslib.core.lifecycle.Lifecycle;
++import com.android.settingslib.drawer.Tile;
+ import com.android.settingslib.preference.UtilsKt;
+ import com.android.settingslib.search.SearchIndexable;
+ 
+@@ -95,6 +97,16 @@ public class SoundSettings extends DashboardFragment implements OnActivityResult
+         return SettingsEnums.SOUND;
+     }
+ 
++    @Override
++    protected boolean displayTile(Tile tile) {
++        // beyond1q: Dolby is shown as a static entry under the Audio category.
++        final ComponentName component = tile.getIntent().getComponent();
++        if (component != null && "org.lunaris.dolby".equals(component.getPackageName())) {
++            return false;
++        }
++        return super.displayTile(tile);
++    }
++
+     @Override
+     public void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);

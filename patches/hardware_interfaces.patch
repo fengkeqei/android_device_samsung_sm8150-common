@@ -514,10 +514,10 @@ index 0000000..89b9320
 +}  // namespace aidl::android::hardware::audio::core
 diff --git a/audio/aidl/default/StreamLegacy.cpp b/audio/aidl/default/StreamLegacy.cpp
 new file mode 100644
-index 0000000..62af567
+index 0000000..1b0c1fe
 --- /dev/null
 +++ b/audio/aidl/default/StreamLegacy.cpp
-@@ -0,0 +1,580 @@
+@@ -0,0 +1,633 @@
 +/*
 + * Copyright (C) 2024 The LineageOS Project
 + *
@@ -795,6 +795,24 @@ index 0000000..62af567
 +        if (mIn->set_gain != nullptr) {
 +            mIn->set_gain(mIn, mGain);
 +        }
++        // The Samsung capture path is as strict about read() sizes as its
++        // playback path is about write(): the driver only fills whole FIFO
++        // chunks, and a read() of any other size comes back short, which the
++        // framework counts as dropped frames (audible crackle in camera
++        // recording and IM voice messages). Derive the chunk once, in bytes,
++        // exactly the way the output side does.
++        if (mIn->common.get_buffer_size != nullptr) {
++            const size_t raw = mIn->common.get_buffer_size(&mIn->common);
++            const size_t asFrames = raw * mFrameSizeBytes;
++            size_t chunk = raw;
++            if (asFrames <= (1u << 16) && (raw % mFrameSizeBytes) != 0) {
++                chunk = asFrames;
++            }
++            mReadChunkBytes = chunk >= mFrameSizeBytes ? chunk : 0;
++            LOG(WARNING) << __func__ << ": input buffer_size raw=" << raw
++                         << " frameSize=" << mFrameSizeBytes
++                         << " -> chunk=" << mReadChunkBytes;
++        }
 +        LOG(INFO) << __func__ << ": input stream opened, device=0x" << std::hex
 +                  << static_cast<uint32_t>(mCurrentDevice) << " rate=" << std::dec
 +                  << config.sample_rate << " mask=0x" << std::hex
@@ -940,6 +958,7 @@ index 0000000..62af567
 +::android::status_t StreamLegacy::standby() {
 +    std::lock_guard<std::mutex> lock(mLock);
 +    mPending.clear();  // drop stale tail so resume does not pop
++    mPendingIn.clear();  // same for the capture side
 +    if (mOut != nullptr) {
 +        mOut->common.standby(&mOut->common);
 +    }
@@ -957,12 +976,46 @@ index 0000000..62af567
 +        if (mIn == nullptr) {
 +            return ::android::INVALID_OPERATION;
 +        }
-+        const ssize_t r = mIn->read(mIn, buffer, bytes);
-+        if (r < 0) {
-+            LOG(WARNING) << __func__ << ": input read failed: " << r;
-+            return ::android::INVALID_OPERATION;
++        if (mReadChunkBytes == 0) {
++            // No usable buffer size from the HAL: plain single read.
++            const ssize_t r = mIn->read(mIn, buffer, bytes);
++            if (r < 0) {
++                LOG(WARNING) << __func__ << ": input read failed: " << r;
++                return ::android::INVALID_OPERATION;
++            }
++            *actualFrameCount = static_cast<size_t>(r) / mFrameSizeBytes;
++            *latencyMs = 0;
++            return ::android::OK;
 +        }
-+        *actualFrameCount = static_cast<size_t>(r) / mFrameSizeBytes;
++        // The HAL only ever fills whole FIFO chunks. Read them into the
++        // carry-over buffer until there is at least one burst's worth, then
++        // hand out exactly `bytes` and keep the remainder for the next call.
++        // This is what makes every read() the HAL sees a full chunk while the
++        // framework still gets its own burst size (16384 B, not a multiple of
++        // the 3840 B chunk).
++        while (mPendingIn.size() < bytes) {
++            const size_t before = mPendingIn.size();
++            mPendingIn.resize(before + mReadChunkBytes);
++            const ssize_t r = mIn->read(mIn, mPendingIn.data() + before, mReadChunkBytes);
++            if (r <= 0) {
++                mPendingIn.resize(before);
++                if (r < 0) {
++                    LOG(WARNING) << __func__ << ": input read failed: " << r;
++                    return ::android::INVALID_OPERATION;
++                }
++                // Nothing queued right now: return what we already have so
++                // the caller is not starved, and let it come back.
++                break;
++            }
++            mPendingIn.resize(before + static_cast<size_t>(r));
++            if (static_cast<size_t>(r) < mReadChunkBytes) {
++                break;  // short read: driver has nothing more queued
++            }
++        }
++        const size_t take = std::min(bytes, mPendingIn.size());
++        memcpy(buffer, mPendingIn.data(), take);
++        mPendingIn.erase(mPendingIn.begin(), mPendingIn.begin() + take);
++        *actualFrameCount = take / mFrameSizeBytes;
 +        *latencyMs = 0;
 +        return ::android::OK;
 +    }
@@ -1218,6 +1271,44 @@ index 0000000..7d83d4e
 +    group audio cameraserver media drmrpc
 +    ioprio rt
 +    capabilities SYS_NICE
+diff --git a/audio/aidl/default/audio_effects_config.xml b/audio/aidl/default/audio_effects_config.xml
+index d9ac0e5..1d31cab 100644
+--- a/audio/aidl/default/audio_effects_config.xml
++++ b/audio/aidl/default/audio_effects_config.xml
+@@ -49,6 +49,8 @@
+         <library name="volumesw" path="libvolumesw.so"/>
+         <library name="extensioneffect" path="libextensioneffect.so"/>
+         <library name="spatializersw" path="libspatializersw.so"/>
++        <!-- Avium beyond1q: Dolby DAP bridge (wraps legacy libswdap.so) -->
++        <library name="dap" path="libdolby_dap_aidl.so"/>
+     </libraries>
+ 
+     <!-- list of effects to load.
+@@ -88,6 +90,10 @@
+         <effect name="volume" library="bundle" uuid="119341a0-8469-11df-81f9-0002a5d5c51b"/>
+         <effect name="equalizer" library="bundle" uuid="ce772f20-847d-11df-bb17-0002a5d5c51b"/>
+         <effect name="extension_effect" library="extensioneffect" uuid="fa81dd00-588b-11ed-9b6a-0242ac120002" type="fa81de0e-588b-11ed-9b6a-0242ac120002"/>
++        <!-- Avium beyond1q: Dolby Audio Processing. The explicit "type" lets
++             EffectConfig::findUuid() resolve a name that is not in
++             kUuidNameTypeMap. uuid == type == Samsung DAP implementation UUID. -->
++        <effect name="dap" library="dap" uuid="6ab06da4-c516-4611-8166-452799218539" type="6ab06da4-c516-4611-8166-452799218539"/>
+         <effect name="acoustic_echo_canceler" library="pre_processing" uuid="bb392ec0-8d4d-11e0-a896-0002a5d5c51b"/>
+         <effect name="noise_suppression" library="pre_processing" uuid="c06c8400-8e06-11e0-9cb6-0002a5d5c51b"/>
+     </effects>
+@@ -99,6 +105,13 @@
+         </stream>
+     </preprocess>
+ 
++    <!-- Avium beyond1q: do NOT bind "dap" as a music postprocess effect.
++         AudioPolicy would auto-create a per-session DAP instance whenever music
++         plays; AudioFlinger then suspends the session-0 global effect controlled
++         by LunarisDolby (non-global effects suspend global ones), so toggling the
++         app's switch during playback stops having any effect. The app already
++         controls the global insert effect, which covers all output. -->
++
+     <!-- Audio pre processor configurations.
+          The pre processor configuration is described in a "preprocess" element and consists in a
+          list of elements each describing pre processor settings for a given use case or "stream".
 diff --git a/audio/aidl/default/avium_src/Module.cpp b/audio/aidl/default/avium_src/Module.cpp
 new file mode 100644
 index 0000000..5211da4
@@ -3163,6 +3254,637 @@ index 0000000..c93deed
 +};
 +
 +}  // namespace aidl::android::hardware::audio::core
+diff --git a/audio/aidl/default/dolby/Android.bp b/audio/aidl/default/dolby/Android.bp
+new file mode 100644
+index 0000000..e8715af
+--- /dev/null
++++ b/audio/aidl/default/dolby/Android.bp
+@@ -0,0 +1,43 @@
++/*
++ * Copyright (C) 2026 The UwuAOSP Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package {
++    default_team: "trendy_team_android_media_audio_framework",
++    default_applicable_licenses: ["hardware_interfaces_license"],
++}
++
++// Avium beyond1q: AIDL wrapper around Samsung's legacy Dolby DAP engine
++// (libswdap.so, an "AELI" effect library). The A16 effect HAL only dlopens
++// AIDL effect libs (createEffect/queryEffect/destroyEffect); this bridge
++// dlopens libswdap itself and forwards setConfig/enable/process/setParam.
++cc_library_shared {
++    name: "libdolby_dap_aidl",
++    defaults: [
++        "aidlaudioeffectservice_defaults",
++    ],
++    srcs: [
++        "DolbyDapEffect.cpp",
++        ":effectCommonFile",
++    ],
++    relative_install_path: "soundfx",
++    header_libs: [
++        "libhardware_headers",
++        "libaudio_system_headers",
++    ],
++    visibility: [
++        "//hardware/interfaces/audio/aidl/default:__subpackages__",
++    ],
++}
+diff --git a/audio/aidl/default/dolby/DolbyDapEffect.cpp b/audio/aidl/default/dolby/DolbyDapEffect.cpp
+new file mode 100644
+index 0000000..3d7c703
+--- /dev/null
++++ b/audio/aidl/default/dolby/DolbyDapEffect.cpp
+@@ -0,0 +1,491 @@
++/*
++ * Copyright (C) 2026 The UwuAOSP Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#define LOG_TAG "AHAL_DolbyDap"
++
++#include <dlfcn.h>
++#include <cstring>
++#include <memory>
++
++// Legacy (AELI) effect API + shared structs (effect_config_t, audio_buffer_t,
++// effect_interface_s, audio_effect_library_t). This header includes
++// <system/audio_effect.h> for the plain data types.
++#include <hardware/audio_effect.h>
++#include <media/AidlConversionCppNdk.h>
++
++#include <aidl/android/hardware/audio/effect/DefaultExtension.h>
++#include <aidl/android/media/audio/common/AudioDeviceType.h>
++#include <android-base/logging.h>
++#include <system/audio_effects/effect_uuid.h>
++
++#include "DolbyDapEffect.h"
++
++using aidl::android::hardware::audio::effect::Descriptor;
++using aidl::android::hardware::audio::effect::DolbyDapEffect;
++using aidl::android::hardware::audio::effect::IEffect;
++using aidl::android::media::audio::common::AudioDeviceType;
++using aidl::android::media::audio::common::AudioUuid;
++
++namespace {
++
++// Samsung Dolby Audio Processing (DAP) implementation UUID, taken from the
++// vendor audio_effects_sec.xml "dap" effect.
++constexpr const char* kDapUuidStr = "6ab06da4-c516-4611-8166-452799218539";
++constexpr const char* kDolbyLibName = "libswdap.so";
++
++const AudioUuid& dapUuid() {
++    static const AudioUuid uuid =
++            aidl::android::hardware::audio::effect::stringToUuid(kDapUuidStr);
++    return uuid;
++}
++
++// AIDL AudioUuid -> legacy audio_uuid_t (identical field layout).
++audio_uuid_t toLegacy(const AudioUuid& in) {
++    audio_uuid_t out{};
++    out.timeLow = in.timeLow;
++    out.timeMid = in.timeMid;
++    out.timeHiAndVersion = in.timeHiAndVersion;
++    out.clockSeq = in.clockSeq;
++    for (size_t i = 0; i < sizeof(out.node) && i < in.node.size(); ++i) {
++        out.node[i] = in.node[i];
++    }
++    return out;
++}
++
++}  // namespace
++
++extern "C" binder_exception_t createEffect(const AudioUuid* in_impl_uuid,
++                                           std::shared_ptr<IEffect>* instanceSpp) {
++    if (!in_impl_uuid || *in_impl_uuid != dapUuid()) {
++        LOG(ERROR) << __func__ << ": uuid not supported";
++        return EX_ILLEGAL_ARGUMENT;
++    }
++    if (instanceSpp) {
++        *instanceSpp = ndk::SharedRefBase::make<DolbyDapEffect>();
++        LOG(DEBUG) << __func__ << ": instance " << instanceSpp->get() << " created";
++        return EX_NONE;
++    }
++    LOG(ERROR) << __func__ << ": invalid input parameter";
++    return EX_ILLEGAL_ARGUMENT;
++}
++
++extern "C" binder_exception_t queryEffect(const AudioUuid* in_impl_uuid,
++                                          Descriptor* _aidl_return) {
++    if (!in_impl_uuid || *in_impl_uuid != dapUuid()) {
++        LOG(ERROR) << __func__ << ": uuid not supported";
++        return EX_ILLEGAL_ARGUMENT;
++    }
++    *_aidl_return = DolbyDapEffect::kDescriptor;
++    return EX_NONE;
++}
++
++namespace aidl::android::hardware::audio::effect {
++
++const std::string DolbyDapEffect::kEffectName = "DolbyDapSw";
++
++const Descriptor DolbyDapEffect::kDescriptor = {
++        .common = {.id = {.type = dapUuid(), .uuid = dapUuid()},
++                   .flags = {.type = Flags::Type::INSERT,
++                             .insert = Flags::Insert::FIRST,
++                             .volume = Flags::Volume::CTRL,
++                             .deviceIndication = true},
++                   .name = DolbyDapEffect::kEffectName,
++                   .implementor = "Dolby Laboratories"}};
++
++DolbyDapEffect::~DolbyDapEffect() {
++    std::lock_guard lg(mImplMutex);
++    if (mContext) {
++        releaseContext();
++    }
++    if (mLibHandle) {
++        dlclose(mLibHandle);
++        mLibHandle = nullptr;
++    }
++}
++
++ndk::ScopedAStatus DolbyDapEffect::getDescriptor(Descriptor* _aidl_return) {
++    LOG(DEBUG) << __func__ << ": " << kDescriptor.toString();
++    *_aidl_return = kDescriptor;
++    return ndk::ScopedAStatus::ok();
++}
++
++bool DolbyDapEffect::openEngine_l(int session, int io) {
++    if (mEngine) {
++        return true;
++    }
++    if (!mLibHandle) {
++        // libswdap lives in /vendor/lib64/soundfx, which is not on the default
++        // dlopen *search* path (the system namespace only permits, not
++        // searches, /vendor/${LIB}). Two of its DT_NEEDED libs are vendor-only
++        // (not present in /system/lib64), so load them by absolute path with
++        // RTLD_GLOBAL first; the rest of libswdap's dependencies resolve from
++        // /system/lib64 normally.
++        const char* preloads[] = {
++                "/vendor/lib64/libprofileparamstorage.so",
++                "/vendor/lib64/libsecaudiocoreutils.so",
++        };
++        for (const char* dep : preloads) {
++            if (!dlopen(dep, RTLD_NOW | RTLD_GLOBAL)) {
++                LOG(WARNING) << __func__ << ": preload " << dep << " failed: " << dlerror();
++            }
++        }
++        const char* candidates[] = {
++                "libswdap.so",
++                "/vendor/lib64/soundfx/libswdap.so",
++                "/vendor/lib/soundfx/libswdap.so",
++        };
++        for (const char* path : candidates) {
++            mLibHandle = dlopen(path, RTLD_NOW);
++            if (mLibHandle) {
++                LOG(INFO) << __func__ << ": loaded " << path;
++                break;
++            }
++            LOG(INFO) << __func__ << ": dlopen " << path << " failed: " << dlerror();
++        }
++        if (!mLibHandle) {
++            LOG(ERROR) << __func__ << ": cannot load " << kDolbyLibName;
++            return false;
++        }
++    }
++    auto* aeli = reinterpret_cast<audio_effect_library_t*>(dlsym(mLibHandle, "AELI"));
++    if (!aeli || !aeli->create_effect) {
++        LOG(ERROR) << __func__ << ": AELI / create_effect missing: " << dlerror();
++        return false;
++    }
++    effect_uuid_t uuid = toLegacy(dapUuid());
++    effect_handle_t handle = nullptr;
++    int rc = aeli->create_effect(&uuid, session, io, &handle);
++    if (rc != 0 || handle == nullptr) {
++        LOG(ERROR) << __func__ << ": DAP create_effect failed rc=" << rc;
++        return false;
++    }
++    mEngine = handle;
++    LOG(INFO) << __func__ << ": Dolby DAP engine created (session " << session << " io " << io
++              << ")";
++    return true;
++}
++
++void DolbyDapEffect::closeEngine_l() {
++    if (!mEngine) {
++        return;
++    }
++    auto* aeli = reinterpret_cast<audio_effect_library_t*>(dlsym(mLibHandle, "AELI"));
++    if (aeli && aeli->release_effect) {
++        aeli->release_effect(reinterpret_cast<effect_handle_t>(mEngine));
++    }
++    mEngine = nullptr;
++}
++
++void DolbyDapEffect::sendDolbyParam_l(int paramId, const std::vector<uint8_t>& value) {
++    if (!mEngine || value.size() > 240) {
++        return;
++    }
++    uint8_t buf[12 + 4 + 240] = {};
++    struct __attribute__((packed)) {
++        int32_t status;
++        uint32_t psize;
++        uint32_t vsize;
++    } hdr{0, 4, static_cast<uint32_t>(value.size())};
++    memcpy(buf, &hdr, sizeof(hdr));
++    uint32_t pid = static_cast<uint32_t>(paramId);
++    memcpy(buf + 12, &pid, 4);
++    if (!value.empty()) {
++        memcpy(buf + 16, value.data(), value.size());
++    }
++    auto handle = reinterpret_cast<effect_handle_t>(mEngine);
++    int32_t status = 0;
++    uint32_t replySize = sizeof(status);
++    int rc = (*handle)->command(handle, EFFECT_CMD_SET_PARAM,
++                                16 + static_cast<uint32_t>(value.size()), buf, &replySize,
++                                &status);
++    LOG(INFO) << __func__ << ": param=" << paramId << " vsize=" << value.size() << " rc=" << rc
++              << " status=" << status;
++}
++
++void DolbyDapEffect::applyProfile_l(int profile) {
++    if (profile < 0 || profile > 8) {
++        return;
++    }
++    mCurrentProfile = profile;
++    const uint8_t p = static_cast<uint8_t>(profile);
++    std::vector<uint8_t> val = {p, 0, 0, 0, p, 0, 0, 0};
++    sendDolbyParam_l(0 /*EFFECT_PARAM_PROFILE*/, val);
++}
++
++void DolbyDapEffect::applyEndpoint_l(uint32_t legacyDevice, const std::string& tuning) {
++    if (!mEngine) {
++        return;
++    }
++    auto handle = reinterpret_cast<effect_handle_t>(mEngine);
++    uint32_t dev = legacyDevice;
++    int32_t status = 0;
++    uint32_t replySize = sizeof(status);
++    int rc = (*handle)->command(handle, EFFECT_CMD_SET_DEVICE, sizeof(dev), &dev, &replySize,
++                                &status);
++    LOG(INFO) << __func__ << ": SET_DEVICE dev=0x" << std::hex << legacyDevice << std::dec
++              << " rc=" << rc << " status=" << status;
++    mCurrentDev = legacyDevice;
++    mCurrentTuning = tuning;
++    // EFFECT_PARAM_SELECTED_TUNING (23): value = [4 byte prefix][tuning name].
++    std::vector<uint8_t> val(4 + tuning.size(), 0);
++    if (!tuning.empty()) {
++        memcpy(val.data() + 4, tuning.data(), tuning.size());
++    }
++    sendDolbyParam_l(23 /*EFFECT_PARAM_SELECTED_TUNING*/, val);
++    if (mCurrentProfile >= 0) {
++        applyProfile_l(mCurrentProfile);
++    }
++}
++
++ndk::ScopedAStatus DolbyDapEffect::setParameterCommon(const Parameter& param) {
++    ndk::ScopedAStatus st = EffectImpl::setParameterCommon(param);
++    if (!st.isOk() || !mEngine) {
++        return st;
++    }
++    if (param.getTag() == Parameter::deviceDescription) {
++        const auto& devs = param.get<Parameter::deviceDescription>();
++        uint32_t legacy = AUDIO_DEVICE_OUT_SPEAKER;
++        std::string tuning = "speaker";
++        bool bt = false, usb = false, speaker = false, wired = false;
++        for (const auto& d : devs) {
++            const AudioDeviceType t = d.type;
++            if (t == AudioDeviceType::OUT_SPEAKER || t == AudioDeviceType::OUT_SPEAKER_SAFE ||
++                t == AudioDeviceType::OUT_SPEAKER_EARPIECE) {
++                speaker = true;
++            }
++            if (t == AudioDeviceType::OUT_HEADPHONE || t == AudioDeviceType::OUT_HEADSET ||
++                t == AudioDeviceType::OUT_CARKIT || t == AudioDeviceType::OUT_LINE_AUX) {
++                wired = true;
++            }
++            if (d.connection.rfind("bt", 0) == 0) {
++                bt = true;
++            }
++            if (d.connection == "usb") {
++                usb = true;
++            }
++        }
++        if (bt) {
++            legacy = AUDIO_DEVICE_OUT_BLUETOOTH_A2DP;
++            tuning = "bluetooth";
++        } else if (usb) {
++            legacy = AUDIO_DEVICE_OUT_USB_HEADSET;
++            tuning = "default";
++        } else if (wired) {
++            legacy = AUDIO_DEVICE_OUT_WIRED_HEADSET;
++            tuning = "default";
++        } else if (speaker) {
++            legacy = AUDIO_DEVICE_OUT_SPEAKER;
++            tuning = "speaker";
++        }
++        LOG(INFO) << __func__ << ": deviceDescription -> dev=0x" << std::hex << legacy << std::dec
++                  << " tuning=" << tuning << " (bt=" << bt << " usb=" << usb << " wired=" << wired
++                  << " speaker=" << speaker << ")";
++        applyEndpoint_l(legacy, tuning);
++    }
++    return st;
++}
++
++std::shared_ptr<EffectContext> DolbyDapEffect::createContext(const Parameter::Common& common) {
++    if (mContext) {
++        LOG(DEBUG) << __func__ << ": context already exists";
++        return mContext;
++    }
++    if (!openEngine_l(common.session, common.ioHandle)) {
++        LOG(ERROR) << __func__ << ": cannot open Dolby DAP engine";
++        return nullptr;
++    }
++
++    auto convIn = aidl2legacy_AudioChannelLayout_audio_channel_mask_t(common.input.base.channelMask,
++                                                                      true /*isInput*/);
++    auto convOut = aidl2legacy_AudioChannelLayout_audio_channel_mask_t(
++            common.output.base.channelMask, false /*isInput*/);
++    audio_channel_mask_t inMask =
++            convIn.ok() ? convIn.value() : static_cast<audio_channel_mask_t>(AUDIO_CHANNEL_IN_STEREO);
++    audio_channel_mask_t outMask = convOut.ok()
++                                           ? convOut.value()
++                                           : static_cast<audio_channel_mask_t>(AUDIO_CHANNEL_OUT_STEREO);
++    const uint32_t outChans = audio_channel_count_from_out_mask(outMask);
++    mChannels = outChans ? static_cast<int>(outChans) : 2;
++    const uint32_t sampleRate =
++            common.output.base.sampleRate ? common.output.base.sampleRate : common.input.base.sampleRate;
++
++    auto handle = reinterpret_cast<effect_handle_t>(mEngine);
++    // The DAP processor validates its configuration; try the formats/channel
++    // encodings it might accept and keep the first that returns status 0.
++    // (The legacy effect_config_t "channels" field is a channel *mask*.)
++    const audio_format_t kFmts[] = {
++            AUDIO_FORMAT_PCM_16_BIT,
++            AUDIO_FORMAT_PCM_FLOAT,
++            static_cast<audio_format_t>(AUDIO_FORMAT_PCM_32_BIT),
++    };
++    const uint32_t kChans[] = {outMask, static_cast<uint32_t>(mChannels)};
++    int chosenFmt = -1;
++    uint32_t chosenChan = 0;
++    for (audio_format_t fmt : kFmts) {
++        for (uint32_t cv : kChans) {
++            effect_config_t cfg{};
++            cfg.inputCfg.samplingRate = sampleRate;
++            cfg.inputCfg.channels = cv;
++            cfg.inputCfg.format = static_cast<uint8_t>(fmt);
++            cfg.inputCfg.mask =
++                    EFFECT_CONFIG_SMP_RATE | EFFECT_CONFIG_CHANNELS | EFFECT_CONFIG_FORMAT;
++            cfg.outputCfg = cfg.inputCfg;
++            int32_t status = 0;
++            uint32_t replySize = sizeof(status);
++            int rc = (*handle)->command(handle, EFFECT_CMD_SET_CONFIG, sizeof(cfg), &cfg, &replySize,
++                                        &status);
++            LOG(INFO) << __func__ << ": try SET_CONFIG fmt=" << static_cast<int>(fmt)
++                      << " chans=" << cv << " rc=" << rc << " status=" << status;
++            if (rc == 0 && status == 0) {
++                chosenFmt = static_cast<int>(fmt);
++                chosenChan = cv;
++                break;
++            }
++        }
++        if (chosenFmt >= 0) {
++            break;
++        }
++    }
++    mDolbyFmt = chosenFmt >= 0 ? chosenFmt : static_cast<int>(AUDIO_FORMAT_PCM_FLOAT);
++    LOG(INFO) << __func__ << ": SET_CONFIG chosen fmt=" << mDolbyFmt << " chans=" << chosenChan
++              << " rate=" << sampleRate << " cfgSize=" << sizeof(effect_config_t)
++              << " status=" << (chosenFmt >= 0 ? "OK" : "NONE");
++
++    int32_t status = 0;
++    uint32_t replySize = sizeof(status);
++    (*handle)->command(handle, EFFECT_CMD_INIT, 0, nullptr, &replySize, &status);
++    status = 0;
++    replySize = sizeof(status);
++    (*handle)->command(handle, EFFECT_CMD_ENABLE, 0, nullptr, &replySize, &status);
++
++    // Select the speaker endpoint/tuning by default; the framework's
++    // deviceDescription parameter will override this when routing changes.
++    applyEndpoint_l(AUDIO_DEVICE_OUT_SPEAKER, "speaker");
++
++    mContext = std::make_shared<EffectContext>(1 /*statusFmqDepth*/, common);
++    return mContext;
++}
++
++RetCode DolbyDapEffect::releaseContext() {
++    if (mContext) {
++        auto handle = reinterpret_cast<effect_handle_t>(mEngine);
++        if (handle) {
++            int32_t status = 0;
++            uint32_t replySize = sizeof(status);
++            (*handle)->command(handle, EFFECT_CMD_DISABLE, 0, nullptr, &replySize, &status);
++        }
++        closeEngine_l();
++        mContext.reset();
++    }
++    return RetCode::SUCCESS;
++}
++
++ndk::ScopedAStatus DolbyDapEffect::setParameterSpecific(const Parameter::Specific& specific) {
++    if (specific.getTag() != Parameter::Specific::vendorEffect) {
++        return ndk::ScopedAStatus::fromExceptionCodeWithMessage(EX_ILLEGAL_ARGUMENT,
++                                                                "EffectNotSupported");
++    }
++    if (!mEngine) {
++        return ndk::ScopedAStatus::fromExceptionCodeWithMessage(EX_NULL_POINTER, "nullEngine");
++    }
++    auto& vendorEffect = specific.get<Parameter::Specific::vendorEffect>();
++    std::optional<DefaultExtension> defaultExt;
++    if (vendorEffect.extension.getParcelable(&defaultExt) != 0 || !defaultExt.has_value()) {
++        return ndk::ScopedAStatus::fromExceptionCodeWithMessage(EX_ILLEGAL_ARGUMENT,
++                                                                "getParcelableFailed");
++    }
++    // Track the Dolby EFFECT_PARAM_PROFILE so a later endpoint/tuning switch
++    // can re-apply it. effect_param_t: psize@4, vsize@8, paramId@12, value@16.
++    if (defaultExt->bytes.size() >= 16) {
++        uint32_t pid = 0;
++        memcpy(&pid, defaultExt->bytes.data() + 12, 4);
++        if (pid == 0) {
++            int32_t prof = 0;
++            memcpy(&prof, defaultExt->bytes.data() + 16, 4);
++            mCurrentProfile = prof;
++            LOG(INFO) << __func__ << ": captured Dolby profile=" << prof;
++        }
++    }
++    // Forward the raw payload to the legacy engine as EFFECT_CMD_SET_PARAM. The
++    // payload carries a Dolby effect_param_t (psize/vsize/data) built by the
++    // controller; the DAP engine parses it in handle_EFFECT_CMD_SET_PARAM.
++    auto handle = reinterpret_cast<effect_handle_t>(mEngine);
++    // SET_PARAM replies with an effect_param_t carrying a status word; give it
++    // a real reply buffer (see the SET_CONFIG note above).
++    uint8_t replyBuf[256] = {};
++    uint32_t replySize = sizeof(replyBuf);
++    int rc = (*handle)->command(handle, EFFECT_CMD_SET_PARAM,
++                                static_cast<uint32_t>(defaultExt->bytes.size()),
++                                const_cast<uint8_t*>(defaultExt->bytes.data()), &replySize,
++                                replyBuf);
++    if (rc != 0) {
++        LOG(WARNING) << __func__ << ": DAP SET_PARAM rc=" << rc;
++    }
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus DolbyDapEffect::getParameterSpecific(const Parameter::Id& id,
++                                                        Parameter::Specific* specific) {
++    (void)id;
++    (void)specific;
++    return ndk::ScopedAStatus::fromExceptionCodeWithMessage(EX_ILLEGAL_ARGUMENT,
++                                                            "EffectNotSupported");
++}
++
++IEffect::Status DolbyDapEffect::effectProcessImpl(float* in, float* out, int samples) {
++    if (!mEngine) {
++        return {STATUS_OK, samples, samples};
++    }
++    const int ch = mChannels > 0 ? mChannels : 1;
++    const size_t frames = static_cast<size_t>(samples) / static_cast<size_t>(ch);
++    auto handle = reinterpret_cast<effect_handle_t>(mEngine);
++    int rc;
++    if (mDolbyFmt == static_cast<int>(AUDIO_FORMAT_PCM_16_BIT)) {
++        // AIDL effect data is float; Dolby (in this mode) wants interleaved
++        // int16, so convert in, process, convert back.
++        mScratchIn.resize(samples);
++        mScratchOut.resize(samples);
++        for (int i = 0; i < samples; ++i) {
++            float v = in[i];
++            v = v > 1.0f ? 1.0f : (v < -1.0f ? -1.0f : v);
++            mScratchIn[i] = static_cast<int16_t>(v * 32767.0f);
++        }
++        audio_buffer_t inBuf{};
++        inBuf.frameCount = frames;
++        inBuf.s16 = mScratchIn.data();
++        audio_buffer_t outBuf{};
++        outBuf.frameCount = frames;
++        outBuf.s16 = mScratchOut.data();
++        rc = (*handle)->process(handle, &inBuf, &outBuf);
++        for (int i = 0; i < samples; ++i) {
++            out[i] = mScratchOut[i] / 32768.0f;
++        }
++    } else {
++        audio_buffer_t inBuf{};
++        inBuf.frameCount = frames;
++        inBuf.f32 = in;
++        audio_buffer_t outBuf{};
++        outBuf.frameCount = frames;
++        outBuf.f32 = out;
++        rc = (*handle)->process(handle, &inBuf, &outBuf);
++    }
++    if (rc != 0) {
++        LOG(WARNING) << __func__ << ": DAP process rc=" << rc;
++    }
++    return {STATUS_OK, samples, samples};
++}
++
++}  // namespace aidl::android::hardware::audio::effect
+diff --git a/audio/aidl/default/dolby/DolbyDapEffect.h b/audio/aidl/default/dolby/DolbyDapEffect.h
+new file mode 100644
+index 0000000..c517aa3
+--- /dev/null
++++ b/audio/aidl/default/dolby/DolbyDapEffect.h
+@@ -0,0 +1,79 @@
++/*
++ * Copyright (C) 2026 The UwuAOSP Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <cstdint>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include <aidl/android/hardware/audio/effect/BnEffect.h>
++
++#include "effect-impl/EffectImpl.h"
++
++namespace aidl::android::hardware::audio::effect {
++
++// AIDL effect that wraps Samsung's legacy (AELI) Dolby Audio Processing engine
++// (libswdap.so). The A16 effect HAL only knows the AIDL createEffect /
++// queryEffect / destroyEffect entry points, while libswdap exports the old
++// audio_effect_library_t ("AELI") -> effect_interface_s API. This class bridges
++// the two: it dlopen()s libswdap, creates the "dap" engine, configures and
++// enables it, and forwards process() buffers to it.
++class DolbyDapEffect final : public EffectImpl {
++  public:
++    static const std::string kEffectName;
++    static const Descriptor kDescriptor;
++
++    DolbyDapEffect() = default;
++    ~DolbyDapEffect() override;
++
++    ndk::ScopedAStatus getDescriptor(Descriptor* _aidl_return) override;
++    ndk::ScopedAStatus setParameterSpecific(const Parameter::Specific& specific)
++            REQUIRES(mImplMutex) override;
++    ndk::ScopedAStatus getParameterSpecific(const Parameter::Id& id,
++                                            Parameter::Specific* specific)
++            REQUIRES(mImplMutex) override;
++
++    std::shared_ptr<EffectContext> createContext(const Parameter::Common& common)
++            REQUIRES(mImplMutex) override;
++    RetCode releaseContext() REQUIRES(mImplMutex) override;
++    ndk::ScopedAStatus setParameterCommon(const Parameter& param) REQUIRES(mImplMutex) override;
++
++    std::string getEffectName() override { return kEffectName; }
++    IEffect::Status effectProcessImpl(float* in, float* out, int samples)
++            REQUIRES(mImplMutex) override;
++
++  private:
++    bool openEngine_l(int session, int io) REQUIRES(mImplMutex);
++    void closeEngine_l() REQUIRES(mImplMutex);
++    void sendDolbyParam_l(int paramId, const std::vector<uint8_t>& value) REQUIRES(mImplMutex);
++    void applyEndpoint_l(uint32_t legacyDevice, const std::string& tuning) REQUIRES(mImplMutex);
++    void applyProfile_l(int profile) REQUIRES(mImplMutex);
++
++    std::shared_ptr<EffectContext> mContext GUARDED_BY(mImplMutex);
++    void* mLibHandle = nullptr;  // libswdap.so
++    void* mEngine = nullptr;     // effect_interface_s**
++    int mChannels = 2;
++    int mDolbyFmt = 5;  // audio_format_t the engine accepted (default PCM_FLOAT)
++    int mCurrentProfile = -1;
++    uint32_t mCurrentDev = 0;
++    std::string mCurrentTuning;
++    std::vector<int16_t> mScratchIn;
++    std::vector<int16_t> mScratchOut;
++};
++
++}  // namespace aidl::android::hardware::audio::effect
 diff --git a/audio/aidl/default/include/core-impl/ModuleLegacy.h b/audio/aidl/default/include/core-impl/ModuleLegacy.h
 new file mode 100644
 index 0000000..6e694c7
@@ -3283,10 +4005,10 @@ index c93deed..db60fec 100644
          : Module(Type::DEFAULT, std::move(config)) {}
 diff --git a/audio/aidl/default/include/core-impl/StreamLegacy.h b/audio/aidl/default/include/core-impl/StreamLegacy.h
 new file mode 100644
-index 0000000..e271507
+index 0000000..303e85f
 --- /dev/null
 +++ b/audio/aidl/default/include/core-impl/StreamLegacy.h
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,115 @@
 +/*
 + * Copyright (C) 2024 The LineageOS Project
 + *
@@ -3387,9 +4109,18 @@ index 0000000..e271507
 +    // Vendor FIFO chunk size for write() (get_buffer_size()). 0 disables
 +    // chunking, e.g. when the HAL has no buffer-size callback.
 +    size_t mWriteChunkBytes = 0;
++    // Vendor FIFO chunk size for read() on input streams, derived the same
++    // way as mWriteChunkBytes. The Samsung HAL's capture path is as strict as
++    // its playback path: read() of anything but a whole FIFO chunk returns
++    // short, which the framework reports as dropped frames (crackle in camera
++    // recording and IM voice messages). 0 disables chunking.
++    size_t mReadChunkBytes = 0;
 +    // Carries the sub-chunk tail of one AIDL burst into the next one so the
 +    // HAL only ever sees full-chunk write()s.
 +    std::vector<char> mPending;
++    // Input mirror of mPending: bytes read ahead of what the worker asked
++    // for, handed out at the head of the next transfer().
++    std::vector<char> mPendingIn;
 +};
 +
 +}  // namespace aidl::android::hardware::audio::core
@@ -6384,18 +7115,22 @@ index b398305..0dfbe3e 100644
 +    src: "android.hardware.vibrator-service.xml",
 +}
 diff --git a/vibrator/aidl/default/Vibrator.cpp b/vibrator/aidl/default/Vibrator.cpp
-index a602c13..610f96b 100644
+index a602c13..f68b265 100644
 --- a/vibrator/aidl/default/Vibrator.cpp
 +++ b/vibrator/aidl/default/Vibrator.cpp
-@@ -16,6 +16,7 @@
+@@ -16,7 +16,11 @@
  
  #include "vibrator-impl/Vibrator.h"
  
 +#include <android-base/file.h>
  #include <android-base/logging.h>
++
++#include <fstream>
++#include <string>
  #include <thread>
  
-@@ -45,8 +46,93 @@ static constexpr float PWLE_BW_MAP_SIZE =
+ namespace aidl {
+@@ -45,8 +49,160 @@ static constexpr float PWLE_BW_MAP_SIZE =
  // Service specific error code used for vendor vibration effects.
  static constexpr int32_t ERROR_CODE_INVALID_DURATION = 1;
  
@@ -6447,6 +7182,73 @@ index a602c13..610f96b 100644
 +    }
 +}
 +
++// [avium haptics] Samsung LRA waveform node + tuning.
++// 0=alert(158Hz) 1=low(120) 2=mid(150) 3=high(200) 4=freq_0(180); 2 (~150Hz)
++// is the LINEAR_1040 resonant range. Overdrive=1 selects the driver's
++// strength_od drive level for the leading pulse, which is what makes the click
++// crisp instead of a soft "spring".
++static constexpr const char* kVibratorHapticPath =
++        "/sys/class/timed_output/vibrator/haptic_engine";
++static constexpr int32_t kHapticFreqIndex = 2;
++
++static bool hasHapticEngine() {
++    static int cached = -1;
++    if (cached < 0) {
++        std::ifstream f(kVibratorHapticPath);
++        cached = f.good() ? 1 : 0;
++    }
++    return cached == 1;
++}
++
++static int32_t ampToIntensity(float amplitude) {
++    if (amplitude < 0.0f) amplitude = 0.0f;
++    if (amplitude > 1.0f) amplitude = 1.0f;
++    return static_cast<int32_t>(amplitude * kIntensityMax + 0.5f);
++}
++
++// Drive one pulse through the driver's haptic engine. Short pulses are a single
++// overdrive packet (crisp click/tick); longer pulses get a short overdrive
++// leading edge followed by a sustained packet.
++static void playHapticPacket(int32_t durationMs, float amplitude) {
++    if (durationMs <= 0) {
++        return;
++    }
++    if (durationMs > kMaxVibrateMs) {
++        durationMs = kMaxVibrateMs;
++    }
++    const int32_t intensity = ampToIntensity(amplitude);
++    std::string spec;
++    if (durationMs <= 22) {
++        // 4 ints: time, intensity, freq index, overdrive
++        spec = "4 " + std::to_string(durationMs) + " " + std::to_string(intensity) + " " +
++               std::to_string(kHapticFreqIndex) + " 1";
++    } else {
++        const int32_t odMs = 4;
++        // 8 ints: two packets. Leading overdrive pulse, then sustained.
++        spec = "8 " + std::to_string(odMs) + " " + std::to_string(intensity) + " " +
++               std::to_string(kHapticFreqIndex) + " 1 " +
++               std::to_string(durationMs - odMs) + " " + std::to_string(intensity) + " " +
++               std::to_string(kHapticFreqIndex) + " 0";
++    }
++    if (!::android::base::WriteStringToFile(spec, kVibratorHapticPath)) {
++        PLOG(ERROR) << "failed to write haptic packet '" << spec << "'";
++        return;
++    }
++    writeTimedOutput(durationMs);
++}
++
++static void startPulse(int32_t durationMs, float amplitude) {
++    if (hasHapticEngine()) {
++        playHapticPacket(durationMs, amplitude);
++    } else {
++        if (!::android::base::WriteStringToFile(std::to_string(ampToIntensity(amplitude)),
++                                                kVibratorIntensityPath)) {
++            PLOG(ERROR) << "failed to write fallback intensity";
++        }
++        writeTimedOutput(durationMs);
++    }
++}
++
 +// Avium beyond1q: apply the requested strength to the driver before every pulse.
 +// The register persists across pulses, so skipping this leaves whatever the last
 +// caller wrote -- which is why the motor used to stay at maximum once any app
@@ -6465,9 +7267,9 @@ index a602c13..610f96b 100644
 +float Vibrator::strengthToAmplitude(EffectStrength strength) {
 +    switch (strength) {
 +        case EffectStrength::LIGHT:
-+            return 0.3f;
++            return 0.5f;
 +        case EffectStrength::MEDIUM:
-+            return 0.6f;
++            return 0.85f;
 +        case EffectStrength::STRONG:
 +        default:
 +            return 1.0f;
@@ -6489,7 +7291,7 @@ index a602c13..610f96b 100644
      {
          std::lock_guard lock(mMutex);
          if (mIsVibrating) {
-@@ -58,8 +144,13 @@ void Vibrator::dispatchVibrate(int32_t timeoutMs,
+@@ -58,8 +214,13 @@ void Vibrator::dispatchVibrate(int32_t timeoutMs,
      }
      // Note that thread lambdas aren't using implicit capture [=], to avoid capturing "this",
      // which may be asynchronously destructed.
@@ -6498,13 +7300,13 @@ index a602c13..610f96b 100644
          LOG(VERBOSE) << "Starting delayed callback on another thread";
 +        // [bring-up] drive the actual hardware; the kernel handles the timing.
 +        // Strength first, then the pulse: the driver samples intensity when it
-+        // starts driving the motor.
-+        Vibrator::writeIntensity(amplitude);
-+        writeTimedOutput(timeoutMs);
++        // starts driving the motor. startPulse() uses the LRA haptic-engine
++        // waveform when available so clicks are crisp rather than a soft buzz.
++        startPulse(timeoutMs, amplitude);
          usleep(timeoutMs * 1000);
  
          if (sharedThis) {
-@@ -94,6 +185,70 @@ void Vibrator::dispatchVibrate(int32_t timeoutMs,
+@@ -94,6 +255,69 @@ void Vibrator::dispatchVibrate(int32_t timeoutMs,
      }).detach();
  }
  
@@ -6535,8 +7337,7 @@ index a602c13..610f96b 100644
 +            if (durationMs <= 0) {
 +                continue;
 +            }
-+            Vibrator::writeIntensity(e.scale * kTouchAmplitudeGain);
-+            writeTimedOutput(durationMs);
++            startPulse(durationMs, e.scale);
 +            usleep(durationMs * 1000);
 +        }
 +
@@ -6575,7 +7376,7 @@ index a602c13..610f96b 100644
  void Vibrator::setGlobalVibrationCallback(const std::shared_ptr<IVibratorCallback>& callback) {
      std::shared_ptr<IVibratorCallback> immediateCallback = nullptr;
      {
-@@ -141,6 +296,8 @@ ndk::ScopedAStatus Vibrator::getCapabilities(int32_t* _aidl_return) {
+@@ -141,6 +365,8 @@ ndk::ScopedAStatus Vibrator::getCapabilities(int32_t* _aidl_return) {
  
  ndk::ScopedAStatus Vibrator::off() {
      LOG(VERBOSE) << "Vibrator off";
@@ -6584,25 +7385,63 @@ index a602c13..610f96b 100644
      std::shared_ptr<IVibratorCallback> callback, globalCallback;
      {
          std::lock_guard lock(mMutex);
-@@ -190,9 +347,14 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength strength,
+@@ -182,7 +408,9 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength strength,
+                                      int32_t* _aidl_return) {
+     LOG(VERBOSE) << "Vibrator perform";
+ 
+-    if (effect != Effect::CLICK && effect != Effect::TICK) {
++    if (effect != Effect::CLICK && effect != Effect::TICK &&
++        effect != Effect::HEAVY_CLICK && effect != Effect::DOUBLE_CLICK &&
++        effect != Effect::TEXTURE_TICK) {
+         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
+     }
+     if (strength != EffectStrength::LIGHT && strength != EffectStrength::MEDIUM &&
+@@ -190,9 +418,31 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength strength,
          return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
      }
  
 -    constexpr size_t kEffectMillis = 100;
 -    dispatchVibrate(kEffectMillis, callback);
 -    *_aidl_return = kEffectMillis;
-+    // Avium beyond1q: perform() is the legacy prebaked path and used to run
-+    // every effect for a flat 100 ms, which is what made CLICK/TICK feel like a
-+    // hard buzz on this LRA. Keep the pulses short, matching the primitive
-+    // durations, and honour the requested strength.
-+    const int32_t durationMs = (effect == Effect::TICK)
-+            ? kPrimitiveTickMs : kPrimitiveClickMs;
++    // Map the full set of predefined effects onto short LRA pulses. Previously
++    // only CLICK/TICK were accepted, so HEAVY_CLICK (long-press / Assistant) and
++    // DOUBLE_CLICK (call connect/disconnect) were dropped as unsupported and the
++    // device appeared to "ignore" them.
++    int32_t durationMs = kPrimitiveClickMs;
++    switch (effect) {
++        case Effect::TICK:
++            durationMs = kPrimitiveTickMs;
++            break;
++        case Effect::TEXTURE_TICK:
++            durationMs = 5;
++            break;
++        case Effect::HEAVY_CLICK:
++            durationMs = kPrimitiveThudMs;
++            break;
++        case Effect::DOUBLE_CLICK:
++            durationMs = kPrimitiveClickMs * 2;
++            break;
++        case Effect::CLICK:
++        default:
++            durationMs = kPrimitiveClickMs;
++            break;
++    }
 +    dispatchVibrate(durationMs, strengthToAmplitude(strength), callback);
 +    *_aidl_return = durationMs;
      return ndk::ScopedAStatus::ok();
  }
  
-@@ -239,6 +401,14 @@ ndk::ScopedAStatus Vibrator::setAmplitude(float amplitude) {
+@@ -230,7 +480,8 @@ ndk::ScopedAStatus Vibrator::performVendorEffect(
+ }
+ 
+ ndk::ScopedAStatus Vibrator::getSupportedEffects(std::vector<Effect>* _aidl_return) {
+-    *_aidl_return = {Effect::CLICK, Effect::TICK};
++    *_aidl_return = {Effect::CLICK, Effect::TICK, Effect::HEAVY_CLICK,
++                     Effect::DOUBLE_CLICK, Effect::TEXTURE_TICK};
+     return ndk::ScopedAStatus::ok();
+ }
+ 
+@@ -239,6 +490,14 @@ ndk::ScopedAStatus Vibrator::setAmplitude(float amplitude) {
      if (amplitude <= 0.0f || amplitude > 1.0f) {
          return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_ARGUMENT));
      }
@@ -6617,7 +7456,7 @@ index a602c13..610f96b 100644
      return ndk::ScopedAStatus::ok();
  }
  
-@@ -275,10 +445,31 @@ ndk::ScopedAStatus Vibrator::getPrimitiveDuration(CompositePrimitive primitive,
+@@ -275,10 +534,31 @@ ndk::ScopedAStatus Vibrator::getPrimitiveDuration(CompositePrimitive primitive,
      if (std::find(supported.begin(), supported.end(), primitive) == supported.end()) {
          return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
      }
@@ -6653,7 +7492,7 @@ index a602c13..610f96b 100644
      }
      return ndk::ScopedAStatus::ok();
  }
-@@ -310,8 +501,9 @@ ndk::ScopedAStatus Vibrator::compose(const std::vector<CompositeEffect>& composi
+@@ -310,8 +590,9 @@ ndk::ScopedAStatus Vibrator::compose(const std::vector<CompositeEffect>& composi
          getPrimitiveDuration(e.primitive, &durationMs);
          totalDuration += e.delayMs + durationMs;
      }

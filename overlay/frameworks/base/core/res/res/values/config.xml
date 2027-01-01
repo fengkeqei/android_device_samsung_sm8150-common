@@ -1015,4 +1015,65 @@
          imsmedia CAPTURE_AUDIO_OUTPUT so the capture also survives the
          concurrent-recording policy. -->
     <bool name="config_use_voip_mode_for_ims">true</bool>
+
+    <!-- beyond1q: auto-brightness hysteresis. AOSP leaves config_ambientThresholdLevels
+         empty, so the brightening/darkening thresholds collapse to the current ambient
+         lux (the 100/200 defaults only apply when the levels array is non-empty).
+         In a dark room the light sensor's few-lux noise then re-triggers
+         auto-brightness every couple of seconds and the panel visibly pumps between
+         ~54% and ~77% brightness. These percentages give the curve a real deadband:
+         below 10 lux the room must triple in brightness (or halve) before the screen
+         reacts, and the deadband narrows as the scene gets brighter. -->
+    <integer-array name="config_ambientThresholdLevels">
+        <item>0</item>
+        <item>10</item>
+        <item>100</item>
+        <item>1000</item>
+        <item>10000</item>
+    </integer-array>
+    <integer-array name="config_ambientBrighteningThresholds">
+        <item>200</item>
+        <item>100</item>
+        <item>50</item>
+        <item>30</item>
+        <item>20</item>
+        <item>20</item>
+    </integer-array>
+    <integer-array name="config_ambientDarkeningThresholds">
+        <item>50</item>
+        <item>30</item>
+        <item>20</item>
+        <item>10</item>
+        <item>10</item>
+        <item>10</item>
+    </integer-array>
+
+    <!-- beyond1q: screen brightness hysteresis, applied on top of the ambient
+         deadband so a small recomputation does not visibly step the panel. -->
+    <array name="config_screenThresholdLevels">
+        <item>0.1</item>
+        <item>0.3</item>
+        <item>0.6</item>
+        <item>1.0</item>
+    </array>
+    <integer-array name="config_screenBrighteningThresholds">
+        <item>100</item>
+        <item>50</item>
+        <item>30</item>
+        <item>20</item>
+        <item>20</item>
+    </integer-array>
+    <integer-array name="config_screenDarkeningThresholds">
+        <item>10</item>
+        <item>10</item>
+        <item>10</item>
+        <item>10</item>
+        <item>10</item>
+    </integer-array>
+
+    <!-- beyond1q: give a darkening transition more time to settle than AOSP's 8s, so a
+         passing shadow does not dim the screen; brightening stays at 4s so the display
+         still reacts promptly when real light arrives. -->
+    <integer name="config_autoBrightnessBrighteningLightDebounce">4000</integer>
+    <integer name="config_autoBrightnessDarkeningLightDebounce">12000</integer>
 </resources>

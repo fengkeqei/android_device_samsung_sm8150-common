@@ -54,9 +54,9 @@ on early-fs
 # That block runs on "on property:sys.usb.ffs.ready=1 && sys.usb.config=adb",
 # and ffs.ready is set by adbd when it opens ep0, so the ordering is correct.
 on boot
-    setprop persist.sys.usb.config adb
+    # Do not force USB debugging; mirror the persistent USB config (default mtp).
     setprop sys.usb.configfs 1
-    setprop sys.usb.config adb
+    setprop sys.usb.config ${persist.sys.usb.config:-mtp}
     # Stock Samsung camera: Util.enableMdnieCameraMode() skips the mDNIe
     # content-mode call only when this property is "true". Without it the app
     # looks up a "mDNIe" system service and NPEs in onResume, since AOSP has
@@ -435,6 +435,9 @@ on early-init
     setprop persist.vendor.radio.atfwd.start true
     setprop persist.vendor.radio.enableadvancedscan true
     setprop persist.radio.silent-reset 2
+
+# The stock camera /data/sec scratch-dir block lives in init.beyond1q.rc now
+# (that file is the one packaged into /vendor/etc/init by the build).
 
 # 2026-11-27: DSDS slot 1 (rild -c 2) comes up before the second modem stack
 # is ready. It receives RADIO_POWER and answers REGISTRATION_STATE, but the

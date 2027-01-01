@@ -30,6 +30,10 @@
 # catch-all list readable.
 /vendor/bin/hw/android\.hardware\.power\.samsung-service u:object_r:hal_power_default_exec:s0
 /vendor/bin/hw/samsung\.software\.media\.c2@1\.0-service u:object_r:mediacodec_exec:s0
+# beyond1q: AOSP vendor Codec2 store binary that provides IComponentStore/default
+# and hosts Samsung's c2.sec.* audio decoders. rc says `user mediacodec`, so the
+# binary must be mediacodec_exec for init to transition into the mediacodec domain.
+/vendor/bin/hw/android\.hardware\.media\.c2-default-service u:object_r:mediacodec_exec:s0
 /vendor/bin/hw/mppserver u:object_r:vendor_legacy_service_exec:s0
 /vendor/bin/hw/nxp\.android\.hardware\.nfc@1\.1-service u:object_r:hal_nfc_default_exec:s0
 /vendor/bin/hw/vendor\.samsung\.hardware\.authfw@1\.0-service u:object_r:vendor_legacy_service_exec:s0
@@ -203,6 +207,7 @@
 # init -> hal_keymaster_default transition; the previous shell wrapper was
 # labelled vendor_file and could not exec under enforcing.
 /(vendor|vendor_dlkm)/bin/hw/android\.hardware\.keymaster@4\.0-service u:object_r:hal_keymaster_default_exec:s0
+/(vendor|vendor_dlkm)/bin/hw/android\.hardware\.soundtrigger@2\.0-service u:object_r:hal_audio_default_exec:s0
 
 # === Enforcing bring-up: init-started vendor shell scripts ===
 # These are `service ... /vendor/bin/*.sh` entries in the stock Samsung rc
@@ -213,6 +218,14 @@
 /(vendor|vendor_dlkm)/bin/ksu_stages\.sh    u:object_r:vendor_legacy_service_exec:s0
 /(vendor|vendor_dlkm)/bin/factory\.ssc      u:object_r:vendor_legacy_service_exec:s0
 /(vendor|vendor_dlkm)/bin/storage_fix\.sh   u:object_r:vendor_legacy_service_exec:s0
+/(vendor|vendor_dlkm)/bin/ims_proxy_bypass\.sh u:object_r:vendor_legacy_service_exec:s0
+/(vendor|vendor_dlkm)/bin/ims_reset\.sh u:object_r:vendor_legacy_service_exec:s0
+/(vendor|vendor_dlkm)/bin/nowplaying_defaults\.sh u:object_r:vendor_legacy_service_exec:s0
+# Stock camera motion-photo (AQUX) helper: 32-bit apexserver from the A12
+# system image. Shipped under /vendor (32-bit vendor binary + /vendor/lib
+# deps); the init service in init.beyond1q.rc is disabled until the
+# BufferForwarder OOM is fixed.
+/(vendor|vendor_dlkm)/bin/apexserver u:object_r:vendor_legacy_service_exec:s0
 
 # === Enforcing bring-up: audio HAL dlopen closure additions ===
 # uwu_audio / uwu_audioeffect are coredomains; their Samsung audio
@@ -221,6 +234,21 @@
 /(vendor|vendor_dlkm)/lib/libdiag\.so                         u:object_r:same_process_hal_file:s0
 /(vendor|vendor_dlkm)/lib64/soundfx/libpreprocessingaidl\.so  u:object_r:same_process_hal_file:s0
 /(vendor|vendor_dlkm)/lib64/soundfx/libaecsw\.so              u:object_r:same_process_hal_file:s0
+
+# === Avium beyond1q: audio effect HAL (avium_audioeffect) dlopen closure ===
+# The system-domain effect service dlopens every audio effect library from
+# /vendor/lib64/soundfx (and /vendor/lib/soundfx). Those .so are shipped as
+# vendor_file, but avium_audioeffect is a coredomain and may only map
+# same_process_hal_file (see hal_audio.te). Label the whole soundfx dir so the
+# AIDL effect pipeline (bundle/bassboost/equalizer/... and Dolby libswdap) can
+# load. The two specific libs above already matched; the wildcard below is the
+# general rule and supersedes them for the rest of the directory.
+/(vendor|vendor_dlkm)/lib64/soundfx/.*\.so                    u:object_r:same_process_hal_file:s0
+/(vendor|vendor_dlkm)/lib/soundfx/.*\.so                      u:object_r:same_process_hal_file:s0
+# Dolby DAP (libswdap) transitive deps that are flat in /vendor/lib64 and not
+# part of the general audio-HAL closure labelled above.
+/(vendor|vendor_dlkm)/lib64/libprofileparamstorage\.so         u:object_r:same_process_hal_file:s0
+/(vendor|vendor_dlkm)/lib64/libsecaudiocoreutils\.so           u:object_r:same_process_hal_file:s0
 
 # === TEE keymaster / keymint libraries, flat in /vendor/lib64 ===
 # hal_keymaster_default loads these as same_process_hal_file; under enforcing a

@@ -1,5 +1,5 @@
 /*
- * v124: minimal soundtrigger@2.0 service.
+ * v140: software-trigger soundtrigger@2.2 service (Ambient Music Mod style).
  *
  * AOSP ships android.hardware.soundtrigger@2.0-impl (FetchISoundTriggerHw.cpp)
  * but no service binary, and Samsung's stock image has none either. Without a
@@ -18,14 +18,45 @@
 
 #define LOG_TAG "soundtrigger@2.0-service"
 
-#include <android/hardware/soundtrigger/2.0/ISoundTriggerHw.h>
-#include <hidl/LegacySupport.h>
+#include <android/hardware/soundtrigger/2.2/ISoundTriggerHw.h>
+#include <android/hidl/manager/1.2/IServiceManager.h>
+#include <hidl/HidlSupport.h>
+#include <hidl/HidlTransportSupport.h>
+#include <hidl/ServiceManagement.h>
+#include <hidl/Status.h>
+#include <log/log.h>
 
-using android::hardware::defaultPassthroughServiceImplementation;
-using android::hardware::soundtrigger::V2_0::ISoundTriggerHw;
+using android::sp;
+using android::hardware::configureRpcThreadpool;
+using android::hardware::details::getRawServiceInternal;
+using android::hardware::joinRpcThreadpool;
+using android::hardware::defaultServiceManager1_2;
+using android::hardware::soundtrigger::V2_2::ISoundTriggerHw;
 
 int main() {
-    // Instance name must be "default": DefaultHalFactory asks for
-    // android.hardware.soundtrigger.V2_0.ISoundTriggerHw/default.
-    return defaultPassthroughServiceImplementation<ISoundTriggerHw>("default");
+    configureRpcThreadpool(1, true);
+    const std::string descriptor = ISoundTriggerHw::descriptor;
+    sp<android::hidl::base::V1_0::IBase> service =
+        getRawServiceInternal(descriptor, "default", true /*retry*/, true /*getStub*/);
+    if (service == nullptr) {
+        ALOGE("Failed to load SoundTrigger 2.2 passthrough implementation");
+        return 1;
+    }
+    sp<android::hidl::manager::V1_2::IServiceManager> sm = defaultServiceManager1_2();
+    if (sm == nullptr) {
+        ALOGE("Failed to get HIDL service manager 1.2");
+        return 1;
+    }
+    bool registered = false;
+    auto ret = service->interfaceChain(
+        [&](const android::hardware::hidl_vec<android::hardware::hidl_string>& chain) {
+            registered = sm->addWithChain("default", service, chain).withDefault(false);
+        });
+    if (!ret.isOk() || !registered) {
+        ALOGE("Failed to register SoundTrigger 2.2 service under legacy-compatible chain");
+        return 1;
+    }
+    ALOGI("Registered SoundTrigger 2.2 service under interface chain (2.2/2.1/2.0)");
+    joinRpcThreadpool();
+    return 0;
 }

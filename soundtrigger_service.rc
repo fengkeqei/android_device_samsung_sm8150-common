@@ -3,3 +3,4 @@ service vendor.soundtrigger-hal-2-0 /vendor/bin/hw/android.hardware.soundtrigger
     user audioserver
     group audio
     capabilities BLOCK_SUSPEND
+    setenv LD_LIBRARY_PATH /vendor/lib/sthal_acdb

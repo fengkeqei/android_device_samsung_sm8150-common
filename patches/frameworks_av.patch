@@ -126,6 +126,166 @@ index 0a8efbd..577f217 100644
      start vendor.audio-hal-aidl
      start vendor.audio-effect-hal-aidl
      start vendor.audio-hal-4-0-msd
+diff --git a/media/codec2/components/base/SimpleC2Component.cpp b/media/codec2/components/base/SimpleC2Component.cpp
+index e58f901..be21706 100644
+--- a/media/codec2/components/base/SimpleC2Component.cpp
++++ b/media/codec2/components/base/SimpleC2Component.cpp
+@@ -1480,6 +1480,14 @@ std::shared_ptr<C2Buffer> SimpleC2Component::createLinearBuffer(
+     return C2Buffer::CreateLinearBuffer(block->share(offset, size, ::C2Fence()));
+ }
+ 
++// beyond1q: the pre-Android-12 one-argument overload, kept so that Samsung's
++// Android 11 Codec2 components (libcodec2_sec_*.so) can resolve it. See the
++// declaration in SimpleC2Component.h.
++std::shared_ptr<C2Buffer> SimpleC2Component::createLinearBuffer(
++        const std::shared_ptr<C2LinearBlock> &block) {
++    return createLinearBuffer(block, 0, block->capacity());
++}
++
+ std::shared_ptr<C2Buffer> SimpleC2Component::createGraphicBuffer(
+         const std::shared_ptr<C2GraphicBlock> &block, const C2Rect &crop) {
+     return C2Buffer::CreateGraphicBuffer(block->share(crop, ::C2Fence()));
+diff --git a/media/codec2/components/base/include/SimpleC2Component.h b/media/codec2/components/base/include/SimpleC2Component.h
+index 960bd08..f63e65f 100644
+--- a/media/codec2/components/base/include/SimpleC2Component.h
++++ b/media/codec2/components/base/include/SimpleC2Component.h
+@@ -243,6 +243,17 @@ protected:
+     std::shared_ptr<C2Buffer> createLinearBuffer(
+             const std::shared_ptr<C2LinearBlock> &block, size_t offset, size_t size);
+ 
++    // beyond1q: pre-Android-12 SimpleC2Component exposed a two-argument
++    // createLinearBuffer(block) that wrapped the whole block. Samsung's
++    // Android 11 Codec2 audio decoders (libcodec2_sec_*.so) are built against
++    // that signature and reference it as an undefined symbol, so without this
++    // overload they cannot be dlopen()ed on this platform at all (every
++    // c2.sec.* codec fails to load, which is why music players report "no
++    // hardware decoder"). It is semantically identical to sharing the whole
++    // block, i.e. (0, capacity).
++    std::shared_ptr<C2Buffer> createLinearBuffer(
++            const std::shared_ptr<C2LinearBlock> &block);
++
+     std::shared_ptr<C2Buffer> createGraphicBuffer(
+             const std::shared_ptr<C2GraphicBlock> &block,
+             const C2Rect &crop);
+diff --git a/media/codec2/hal/services/Android.bp b/media/codec2/hal/services/Android.bp
+index 663e159..5dd61c9 100644
+--- a/media/codec2/hal/services/Android.bp
++++ b/media/codec2/hal/services/Android.bp
+@@ -67,8 +67,10 @@ cc_binary {
+     // (Remove the line below if the entry is already in the main manifest.)
+     vintf_fragments: ["manifest_media_c2_default.xml"],
+ 
+-    // Remove this line to enable this module.
+-    enabled: false,
++    // beyond1q: enabled. This is the vendor-side Codec2 "default" store.
++    // vendor.cpp was changed to expose GetCodec2PlatformComponentStore() so it
++    // serves Samsung's c2.sec.* audio decoders (see the file for details).
++    enabled: true,
+ }
+ 
+ // seccomp policy file.
+diff --git a/media/codec2/hal/services/manifest_media_c2_default.xml b/media/codec2/hal/services/manifest_media_c2_default.xml
+index 5e3d060..dd56f3f 100644
+--- a/media/codec2/hal/services/manifest_media_c2_default.xml
++++ b/media/codec2/hal/services/manifest_media_c2_default.xml
+@@ -1,5 +1,11 @@
+ <manifest version="1.0" type="device">
+-  <!-- HIDL fragment -->
++  <!-- beyond1q: this device selects the HIDL Codec2 transport (its vendor
++       ro.vendor.api_level is 28 and media.c2.hal.selection defaults to
++       "hidl"), so the framework looks for a HIDL IComponentStore/default.
++       hwservicemanager refuses to register ANY HIDL service that is not
++       declared in the VINTF manifest ("must be in VINTF manifest in order to
++       register/get"), so this HIDL fragment is required or the vendor C2
++       store never comes up. -->
+   <hal>
+       <name>android.hardware.media.c2</name>
+       <transport>hwbinder</transport>
+@@ -9,7 +15,7 @@
+           <instance>default</instance>
+       </interface>
+   </hal>
+-  <!-- AIDL fragment -->
++  <!-- AIDL fragment kept for completeness; unused while HIDL is selected. -->
+   <hal format="aidl">
+     <name>android.hardware.media.c2</name>
+     <version>1</version>
+diff --git a/media/codec2/hal/services/vendor.cpp b/media/codec2/hal/services/vendor.cpp
+index 7cb7e6d..395230b 100644
+--- a/media/codec2/hal/services/vendor.cpp
++++ b/media/codec2/hal/services/vendor.cpp
+@@ -23,6 +23,11 @@
+ #include <util/C2InterfaceHelper.h>
+ #include <C2Component.h>
+ #include <C2Config.h>
++// beyond1q: pull in the platform component store (libcodec2_vndk's
++// C2PlatformComponentStore) so this vendor "default" store actually serves
++// the vendor Codec2 codecs enumerated in C2Store.cpp, including the Samsung
++// c2.sec.* decoders emplaced there.
++#include <C2PlatformSupport.h>
+ 
+ // HIDL
+ #include <binder/ProcessState.h>
+@@ -188,8 +193,18 @@ void runAidlService() {
+     // store = new utils::ComponentStore(
+     //         /* implementation of C2ComponentStore */);
+     LOG(DEBUG) << "Instantiating Codec2's IComponentStore service...";
+-    store = ::ndk::SharedRefBase::make<utils::ComponentStore>(
+-            std::make_shared<StoreImpl>());
++    // beyond1q: use the real platform component store instead of AOSP's empty
++    // "StoreImpl" skeleton, otherwise IComponentStore/default advertises no
++    // codecs at all. GetCodec2PlatformComponentStore() lives in the vendor copy
++    // of libcodec2_vndk.so, whose C2PlatformComponentStore constructor emplaces
++    // the vendor libraries (libcodec2_sec_*.so; the AOSP soft decoders that live
++    // in the swcodec APEX are absent here and skipped gracefully), so Samsung's
++    // c2.sec.* audio decoders become reachable from MediaCodec.
++    auto platformStore = android::GetCodec2PlatformComponentStore();
++    if (platformStore == nullptr) {
++        LOG(ERROR) << "GetCodec2PlatformComponentStore() returned null.";
++    }
++    store = ::ndk::SharedRefBase::make<utils::ComponentStore>(platformStore);
+ 
+     if (store == nullptr) {
+         LOG(ERROR) << "Cannot create Codec2's IComponentStore service.";
+@@ -229,8 +244,9 @@ void runHidlService() {
+         // store = new utils::ComponentStore(
+         //         /* implementation of C2ComponentStore */);
+         LOG(DEBUG) << "Instantiating Codec2's IComponentStore service...";
++        // beyond1q: real platform store (see runAidlService).
+         store = new utils::ComponentStore(
+-                std::make_shared<StoreImpl>());
++                android::GetCodec2PlatformComponentStore());
+ 
+         if (store == nullptr) {
+             LOG(ERROR) << "Cannot create Codec2's IComponentStore service.";
+@@ -251,13 +267,25 @@ void runHidlService() {
+ }
+ 
+ int main(int /* argc */, char** /* argv */) {
+-    const bool aidlEnabled = ::aidl::android::hardware::media::c2::utils::IsEnabled();
++    // beyond1q: this tree's AIDL utils expose IsSelected() (not the older
++    // IsEnabled()); it returns true iff the AIDL Codec2 HAL is the selected
++    // transport, which on Android 16 is always the case.
++    const bool aidlEnabled = ::aidl::android::hardware::media::c2::utils::IsSelected();
+     LOG(DEBUG) << "android.hardware.media.c2" << (aidlEnabled ? "-V1" : "@1.2")
+                << "-service starting...";
+ 
+     // Set up minijail to limit system calls.
+     signal(SIGPIPE, SIG_IGN);
+-    android::SetUpMinijail(kBaseSeccompPolicyPath, kExtSeccompPolicyPath);
++    // beyond1q: skip the sample seccomp policy. The AOSP default-arm64 policy
++    // is a minimal example and does not whitelist the syscalls Samsung's
++    // libcodec2_sec_*.so audio decoders use, so a filtered process dies with
++    // SIGSYS the moment it loads one. Running this vendor C2 store unfiltered
++    // (it only ever dlopen()s local vendor codec libraries) is the pragmatic
++    // trade-off; SELinux still confines it to the mediacodec domain. Restore
++    // sandboxing once a tailored policy exists.
++    // android::SetUpMinijail(kBaseSeccompPolicyPath, kExtSeccompPolicyPath);
++    (void)kBaseSeccompPolicyPath;  // keep the strings referenced (-Wunused)
++    (void)kExtSeccompPolicyPath;
+     if (aidlEnabled) {
+         runAidlService();
+     } else {
 diff --git a/media/codec2/sfplugin/CCodecResources.cpp b/media/codec2/sfplugin/CCodecResources.cpp
 index 9934049..b224ffa 100644
 --- a/media/codec2/sfplugin/CCodecResources.cpp
@@ -194,7 +354,7 @@ index 2a888a8..d70122f 100644
  const std::unique_ptr<C2PlatformStorePluginLoader>& C2PlatformStorePluginLoader::GetInstance() {
      android::Mutex::Autolock _l(sMutex);
 diff --git a/media/codec2/vndk/C2Store.cpp b/media/codec2/vndk/C2Store.cpp
-index a494b70..5f3ea00 100644
+index a494b70..d45f8c6 100644
 --- a/media/codec2/vndk/C2Store.cpp
 +++ b/media/codec2/vndk/C2Store.cpp
 @@ -170,8 +170,10 @@ c2_status_t C2PlatformAllocatorStoreImpl::fetchAllocator(
@@ -210,6 +370,91 @@ index a494b70..5f3ea00 100644
          if (res != C2_OK) {
              return res;
          }
+@@ -1061,18 +1063,41 @@ c2_status_t C2PlatformComponentStore::ComponentModule::init(
+ 
+     if(!createFactory) {
+         mLibHandle = dlopen(libPath.c_str(), RTLD_NOW|RTLD_NODELETE);
+-        LOG_ALWAYS_FATAL_IF(mLibHandle == nullptr,
+-                "could not dlopen %s: %s", libPath.c_str(), dlerror());
++        // beyond1q: a component library that cannot be loaded used to abort
++        // the whole media.swcodec process. That is fine for AOSP's own
++        // components (they are always there), but this platform also lists
++        // Samsung's Android 11 libcodec2_sec_*.so, which may fail to resolve
++        // on a newer libc++/libcodec2_vndk. Skipping the one library keeps
++        // every other codec working instead of taking the media stack down.
++        if (mLibHandle == nullptr) {
++            ALOGE("could not dlopen %s: %s (component skipped)",
++                  libPath.c_str(), dlerror());
++            mInit = C2_NOT_FOUND;
++            return mInit;
++        }
+ 
+         createFactory =
+             (C2ComponentFactory::CreateCodec2FactoryFunc)dlsym(mLibHandle, "CreateCodec2Factory");
+-        LOG_ALWAYS_FATAL_IF(createFactory == nullptr,
+-                "createFactory is null in %s", libPath.c_str());
++        if (createFactory == nullptr) {
++            ALOGE("createFactory is null in %s (component skipped)",
++                  libPath.c_str());
++            dlclose(mLibHandle);
++            mLibHandle = nullptr;
++            mInit = C2_NOT_FOUND;
++            return mInit;
++        }
+ 
+         destroyFactory =
+             (C2ComponentFactory::DestroyCodec2FactoryFunc)dlsym(mLibHandle, "DestroyCodec2Factory");
+-        LOG_ALWAYS_FATAL_IF(destroyFactory == nullptr,
+-                "destroyFactory is null in %s", libPath.c_str());
++        if (destroyFactory == nullptr) {
++            ALOGE("destroyFactory is null in %s (component skipped)",
++                  libPath.c_str());
++            dlclose(mLibHandle);
++            mLibHandle = nullptr;
++            createFactory = nullptr;
++            mInit = C2_NOT_FOUND;
++            return mInit;
++        }
+     }
+ 
+     mComponentFactory = createFactory();
+@@ -1211,6 +1236,36 @@ C2PlatformComponentStore::C2PlatformComponentStore()
+     emplace("libcodec2_soft_vp9enc.so");
+     emplace("libcodec2_soft_apvenc.so");
+     emplace("libcodec2_soft_apvdec.so");
++
++    // beyond1q: Samsung's own Codec2 audio components. The vendor partition
++    // ships libcodec2_sec_*.so (AAC, MP3, FLAC, AMR-NB/WB, IMA, APE, WMA/WMV,
++    // MPEG4, VC1) built against the C2 ABI, and their component store used to
++    // be published by the HIDL samsung.software.media.c2@1.0-service. Android
++    // 16 only accepts the AIDL IComponentStore (media.swcodec), so that HIDL
++    // service can no longer register, and with it every c2.sec.* codec
++    // disappeared: the framework saw only c2.android.* software decoders and
++    // apps that check for hardware decoding reported none.
++    //
++    // These libraries load fine here: they need libcodec2_vndk.so (which
++    // exports everything they reference), libcodec2_soft_common.so and
++    // libcodec2_sec_soft_common.so, all of which are present. The only
++    // missing symbol was the pre-Android-12 SimpleC2Component::
++    // createLinearBuffer(block) overload, restored in
++    // frameworks/av/media/codec2/components/base/SimpleC2Component.cpp.
++    emplace("libcodec2_sec_aacdec.so");
++    emplace("libcodec2_sec_aacenc.so");
++    emplace("libcodec2_sec_amrnbdec.so");
++    emplace("libcodec2_sec_amrwbdec.so");
++    emplace("libcodec2_sec_apedec.so");
++    emplace("libcodec2_sec_flacdec.so");
++    emplace("libcodec2_sec_imadec.so");
++    emplace("libcodec2_sec_mp3dec.so");
++    emplace("libcodec2_sec_mp43dec.so");
++    emplace("libcodec2_sec_mp4vdec.so");
++    emplace("libcodec2_sec_vc1dec.so");
++    emplace("libcodec2_sec_wmadec.so");
++    emplace("libcodec2_sec_wmv7dec.so");
++    emplace("libcodec2_sec_wmv8dec.so");
+ }
+ 
+ // For testing only
 diff --git a/media/codec2/vndk/include/C2BufferPriv.h b/media/codec2/vndk/include/C2BufferPriv.h
 index 527845f..eee8b2f 100644
 --- a/media/codec2/vndk/include/C2BufferPriv.h
@@ -920,6 +1165,123 @@ index 1521ef3..64d676e 100644
      // This is called when component transitions to running state, which means
      // we can start handing it buffers.  If we already have buffers of data
      // sitting in the BufferQueue, this will send them to the codec.
+diff --git a/media/module/foundation/AHandler.cpp b/media/module/foundation/AHandler.cpp
+index d8b0aaf..4f6ae39 100644
+--- a/media/module/foundation/AHandler.cpp
++++ b/media/module/foundation/AHandler.cpp
+@@ -24,10 +24,14 @@
+ namespace android {
+ 
+ void AHandler::deliverMessage(const sp<AMessage> &msg) {
++#if !defined(__ANDROID_VENDOR__)
+     setDeliveryStatus(true, msg->what(), ALooper::GetNowUs());
++#endif
+     onMessageReceived(msg);
+     mMessageCounter++;
++#if !defined(__ANDROID_VENDOR__)
+     setDeliveryStatus(false, 0, 0);
++#endif
+ 
+     if (mVerboseStats) {
+         uint32_t what = msg->what();
+@@ -41,18 +45,33 @@ void AHandler::deliverMessage(const sp<AMessage> &msg) {
+ }
+ 
+ void AHandler::setDeliveryStatus(bool delivering, uint32_t what, int64_t startUs) {
++#if defined(__ANDROID_VENDOR__)
++    // beyond1q: the vendor ABI has no delivery-status fields; keep the symbol
++    // for A16-built vendor modules but do not touch the object.
++    (void)delivering;
++    (void)what;
++    (void)startUs;
++#else
+     AutoMutex autoLock(mLock);
+     mDeliveringMessage = delivering;
+     mCurrentMessageWhat = what;
+     mCurrentMessageStartTimeUs = startUs;
++#endif
+ }
+ 
+ void AHandler::getDeliveryStatus(bool& delivering, uint32_t& what, int64_t& durationUs) {
++#if defined(__ANDROID_VENDOR__)
++    (void)durationUs;
++    delivering = false;
++    what = 0;
++    durationUs = 0;
++#else
+     AutoMutex autoLock(mLock);
+     delivering = mDeliveringMessage;
+     what = mCurrentMessageWhat;
+     durationUs = mCurrentMessageStartTimeUs == 0 ?
+             0 : ALooper::GetNowUs() - mCurrentMessageStartTimeUs;
++#endif
+ }
+ 
+ }  // namespace android
+diff --git a/media/module/foundation/ALooperRoster.cpp b/media/module/foundation/ALooperRoster.cpp
+index daa90be..67ac767 100644
+--- a/media/module/foundation/ALooperRoster.cpp
++++ b/media/module/foundation/ALooperRoster.cpp
+@@ -153,7 +153,7 @@ void ALooperRoster::dump(int fd, const Vector<String16>& args) {
+                 s.appendFormat(": %" PRIu64 " messages processed, delivering "
+                                "%d, current msg %" PRIu32 ", current msg "
+                                "durationUs %" PRIu64 "",
+-                               handler->mMessageCounter,
++                               static_cast<uint64_t>(handler->mMessageCounter),
+                                deliveringMessages,
+                                currentMessageWhat,
+                                currentDeliveryDurationUs);
+diff --git a/media/module/foundation/include/media/stagefright/foundation/AHandler.h b/media/module/foundation/include/media/stagefright/foundation/AHandler.h
+index c9e4f69..d59d11a 100644
+--- a/media/module/foundation/include/media/stagefright/foundation/AHandler.h
++++ b/media/module/foundation/include/media/stagefright/foundation/AHandler.h
+@@ -30,10 +30,13 @@ struct AHandler : public RefBase {
+     AHandler()
+         : mID(0),
+           mVerboseStats(false),
+-          mMessageCounter(0),
+-          mDeliveringMessage(false),
++          mMessageCounter(0)
++#if !defined(__ANDROID_VENDOR__)
++          , mDeliveringMessage(false),
+           mCurrentMessageWhat(0),
+-          mCurrentMessageStartTimeUs(0){
++          mCurrentMessageStartTimeUs(0)
++#endif
++    {
+     }
+ 
+     ALooper::handler_id id() const {
+@@ -69,6 +72,21 @@ private:
+     }
+ 
+     bool mVerboseStats;
++#if defined(__ANDROID_VENDOR__)
++    // beyond1q: Samsung's stock vendor Codec2 components (libcodec2_sec_*,
++    // used by android.hardware.media.c2-default-service) subclass AHandler and
++    // were built against the Android 11/12 layout: a 32-bit mMessageCounter at
++    // 0x2c followed by mMessages at 0x30, with no mLock/mDeliveringMessage
++    // fields. The A16 layout moved the counter to 0x30 and put a new Mutex at
++    // 0x60, which on an old-layout SecC2Component overlaps the subclass's own
++    // fields: deliverMessage() blocked on that "mutex" while SecC2Component::
++    // start() waited for the callback, deadlocking the vendor c2 service and
++    // hanging ImsMedia's AUDIO_REQUEST_EVENT thread (no AMR decode / no
++    // downlink audio). Keep the vendor variant ABI-identical to the old layout;
++    // platform variants keep the A16 layout.
++    uint32_t mMessageCounter;
++    KeyedVector<uint32_t, uint32_t> mMessages;
++#else
+     uint64_t mMessageCounter;
+     KeyedVector<uint32_t, uint32_t> mMessages;
+ 
+@@ -76,6 +94,7 @@ private:
+     bool mDeliveringMessage;
+     uint32_t  mCurrentMessageWhat;
+     int64_t mCurrentMessageStartTimeUs;
++#endif
+ 
+     void deliverMessage(const sp<AMessage> &msg);
+ 
 diff --git a/services/camera/libcameraservice/Android.bp b/services/camera/libcameraservice/Android.bp
 index 8db48de..e946e32 100644
 --- a/services/camera/libcameraservice/Android.bp

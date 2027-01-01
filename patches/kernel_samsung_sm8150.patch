@@ -44,6 +44,401 @@ index 5b5dab55b..d2c8dc976 100755
  CONFIG_SECURITY_SELINUX_AVC_STATS=y
  CONFIG_SECURITY_SELINUX_CHECKREQPROT_VALUE=0
  CONFIG_SECURITY_SELINUX_SIDTAB_HASH_BITS=9
+diff --git a/drivers/android/binder.c b/drivers/android/binder.c
+index 16c079848..98d031d3d 100755
+--- a/drivers/android/binder.c
++++ b/drivers/android/binder.c
+@@ -189,7 +189,7 @@ enum binder_stat_types {
+ };
+ 
+ struct binder_stats {
+-	atomic_t br[_IOC_NR(BR_FAILED_REPLY) + 1];
++	atomic_t br[_IOC_NR(BR_FROZEN_REPLY) + 1];
+ 	atomic_t bc[_IOC_NR(BC_REPLY_SG) + 1];
+ 	atomic_t obj_created[BINDER_STAT_COUNT];
+ 	atomic_t obj_deleted[BINDER_STAT_COUNT];
+@@ -520,6 +520,18 @@ struct binder_proc {
+ 	int deferred_work;
+ 	bool is_dead;
+ 
++	/*
++	 * Process freezer support (backported from upstream binder).
++	 * Android's CachedAppOptimizer freezes the binder interface of a process
++	 * before parking it in the cgroup freezer; libbinder's
++	 * IPCThreadState::freeze() issues BINDER_FREEZE for that.
++	 */
++	bool is_frozen;
++	bool sync_recv;
++	bool async_recv;
++	wait_queue_head_t freeze_wait;
++	int outstanding_txns;
++
+ 	struct list_head todo;
+ 	struct binder_stats stats;
+ 	struct list_head delivered_death;
+@@ -2103,6 +2115,12 @@ static void binder_free_transaction(struct binder_transaction *t)
+ 		spin_unlock(&t->lock);
+ 
+ 		binder_inner_proc_lock(target_proc);
++		target_proc->outstanding_txns--;
++		if (target_proc->outstanding_txns < 0)
++			pr_warn("%s: Unexpected outstanding_txns %d\n",
++				__func__, target_proc->outstanding_txns);
++		if (!target_proc->outstanding_txns && target_proc->is_frozen)
++			wake_up_interruptible_all(&target_proc->freeze_wait);
+ 		if (t->buffer)
+ 			t->buffer->transaction = NULL;
+ 		binder_inner_proc_unlock(target_proc);
+@@ -2898,10 +2916,11 @@ static int binder_fixup_parent(struct binder_transaction *t,
+  * If the @thread parameter is not NULL, the transaction is always queued
+  * to the waitlist of that specific thread.
+  *
+- * Return:	true if the transactions was successfully queued
+- *		false if the target process or thread is dead
++ * Return:	0 if the transaction was successfully queued
++ *		BR_FROZEN_REPLY if the target process is frozen
++ *		BR_DEAD_REPLY if the target process or thread is dead
+  */
+-static bool binder_proc_transaction(struct binder_transaction *t,
++static int binder_proc_transaction(struct binder_transaction *t,
+ 				    struct binder_proc *proc,
+ 				    struct binder_thread *thread)
+ {
+@@ -2926,10 +2945,20 @@ static bool binder_proc_transaction(struct binder_transaction *t,
+ 
+ 	binder_inner_proc_lock(proc);
+ 
+-	if (proc->is_dead || (thread && thread->is_dead)) {
++	/*
++	 * Record whether a frozen process keeps receiving transactions, and
++	 * refuse sync transactions while it is frozen (upstream behaviour).
++	 */
++	if (proc->is_frozen) {
++		proc->sync_recv |= !oneway;
++		proc->async_recv |= oneway;
++	}
++
++	if ((proc->is_frozen && !oneway) || proc->is_dead ||
++			(thread && thread->is_dead)) {
+ 		binder_inner_proc_unlock(proc);
+ 		binder_node_unlock(node);
+-		return false;
++		return proc->is_frozen ? BR_FROZEN_REPLY : BR_DEAD_REPLY;
+ 	}
+ 
+ 	if (!thread && !pending_async)
+@@ -2948,10 +2977,12 @@ static bool binder_proc_transaction(struct binder_transaction *t,
+ 	if (!pending_async)
+ 		binder_wakeup_thread_ilocked(proc, thread, !oneway /* sync */);
+ 
++	proc->outstanding_txns++;
++
+ 	binder_inner_proc_unlock(proc);
+ 	binder_node_unlock(node);
+ 
+-	return true;
++	return 0;
+ }
+ 
+ /**
+@@ -3655,18 +3686,30 @@ static void binder_transaction(struct binder_proc *proc,
+ 		t->from_parent = thread->transaction_stack;
+ 		thread->transaction_stack = t;
+ 		binder_inner_proc_unlock(proc);
+-		if (!binder_proc_transaction(t, target_proc, target_thread)) {
+-			binder_inner_proc_lock(proc);
+-			binder_pop_transaction_ilocked(thread, t);
+-			binder_inner_proc_unlock(proc);
+-			goto err_dead_proc_or_thread;
++		{
++			int tret = binder_proc_transaction(t, target_proc,
++							   target_thread);
++			if (tret) {
++				binder_inner_proc_lock(proc);
++				binder_pop_transaction_ilocked(thread, t);
++				binder_inner_proc_unlock(proc);
++				return_error = tret;
++				return_error_line = __LINE__;
++				goto err_dead_proc_or_thread;
++			}
+ 		}
+ 	} else {
+ 		BUG_ON(target_node == NULL);
+ 		BUG_ON(t->buffer->async_transaction != 1);
+ 		binder_enqueue_thread_work(thread, tcomplete);
+-		if (!binder_proc_transaction(t, target_proc, NULL))
+-			goto err_dead_proc_or_thread;
++		{
++			int tret = binder_proc_transaction(t, target_proc, NULL);
++			if (tret) {
++				return_error = tret;
++				return_error_line = __LINE__;
++				goto err_dead_proc_or_thread;
++			}
++		}
+ 	}
+ 	if (target_thread)
+ 		binder_thread_dec_tmpref(target_thread);
+@@ -3682,7 +3725,6 @@ static void binder_transaction(struct binder_proc *proc,
+ 	return;
+ 
+ err_dead_proc_or_thread:
+-	return_error = BR_DEAD_REPLY;
+ 	return_error_line = __LINE__;
+ 	binder_dequeue_work(proc, tcomplete);
+ err_translate_failed:
+@@ -5100,6 +5142,137 @@ static int binder_ioctl_get_node_debug_info(struct binder_proc *proc,
+ 	return 0;
+ }
+ 
++static bool binder_txns_pending_ilocked(struct binder_proc *proc)
++{
++	struct rb_node *n;
++	struct binder_thread *thread;
++
++	if (proc->outstanding_txns > 0)
++		return true;
++
++	for (n = rb_first(&proc->threads); n; n = rb_next(n)) {
++		thread = rb_entry(n, struct binder_thread, rb_node);
++		if (thread->transaction_stack)
++			return true;
++	}
++	return false;
++}
++
++/*
++ * Freeze or thaw the binder interface of a process (backported from
++ * upstream binder). CachedAppOptimizer calls this through
++ * IPCThreadState::freeze() before parking the process in the cgroup freezer,
++ * so pending transactions are flushed and new sync calls fail fast instead of
++ * blocking the caller.
++ */
++static int binder_ioctl_freeze(struct binder_freeze_info *info)
++{
++	struct binder_proc *target_proc = NULL, *iter;
++	int ret = 0;
++
++	if (!info->enable) {
++		mutex_lock(&binder_procs_lock);
++		hlist_for_each_entry(iter, &binder_procs, proc_node) {
++			if (iter->pid == info->pid) {
++				target_proc = iter;
++				atomic_inc(&target_proc->tmp_ref);
++				break;
++			}
++		}
++		mutex_unlock(&binder_procs_lock);
++
++		if (!target_proc)
++			return -EINVAL;
++
++		binder_inner_proc_lock(target_proc);
++		target_proc->sync_recv = false;
++		target_proc->async_recv = false;
++		target_proc->is_frozen = false;
++		binder_inner_proc_unlock(target_proc);
++
++		binder_proc_dec_tmpref(target_proc);
++		return 0;
++	}
++
++	/*
++	 * Freezing the target. Prevent new transactions by
++	 * setting frozen state. If timeout specified, wait
++	 * for transactions to drain.
++	 */
++	mutex_lock(&binder_procs_lock);
++	hlist_for_each_entry(iter, &binder_procs, proc_node) {
++		if (iter->pid == info->pid) {
++			target_proc = iter;
++			atomic_inc(&target_proc->tmp_ref);
++			break;
++		}
++	}
++	mutex_unlock(&binder_procs_lock);
++
++	if (!target_proc)
++		return -EINVAL;
++
++	binder_inner_proc_lock(target_proc);
++	target_proc->sync_recv = false;
++	target_proc->async_recv = false;
++	target_proc->is_frozen = true;
++	binder_inner_proc_unlock(target_proc);
++
++	if (info->timeout_ms > 0)
++		ret = wait_event_interruptible_timeout(
++			target_proc->freeze_wait,
++			(!target_proc->outstanding_txns),
++			msecs_to_jiffies(info->timeout_ms));
++
++	/* Check pending transactions that wait for reply */
++	if (ret >= 0) {
++		binder_inner_proc_lock(target_proc);
++		if (binder_txns_pending_ilocked(target_proc))
++			ret = -EAGAIN;
++		binder_inner_proc_unlock(target_proc);
++	}
++
++	if (ret < 0) {
++		binder_inner_proc_lock(target_proc);
++		target_proc->is_frozen = false;
++		binder_inner_proc_unlock(target_proc);
++	}
++
++	binder_proc_dec_tmpref(target_proc);
++
++	return ret < 0 ? ret : 0;
++}
++
++static int binder_ioctl_get_freezer_info(
++				struct binder_frozen_status_info *info)
++{
++	struct binder_proc *target_proc;
++	bool found = false;
++	__u32 txns_pending;
++
++	info->sync_recv = 0;
++	info->async_recv = 0;
++
++	mutex_lock(&binder_procs_lock);
++	hlist_for_each_entry(target_proc, &binder_procs, proc_node) {
++		if (target_proc->pid == info->pid) {
++			found = true;
++			binder_inner_proc_lock(target_proc);
++			txns_pending = binder_txns_pending_ilocked(target_proc);
++			info->sync_recv |= target_proc->sync_recv |
++					(txns_pending << 1);
++			info->async_recv |= target_proc->async_recv;
++			binder_inner_proc_unlock(target_proc);
++		}
++	}
++	mutex_unlock(&binder_procs_lock);
++
++	if (!found)
++		return -EINVAL;
++
++	return 0;
++}
++
+ static long binder_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ {
+ 	int ret;
+@@ -5238,6 +5411,42 @@ static long binder_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ 		}
+ 		break;
+ 	}
++	case BINDER_FREEZE: {
++		struct binder_freeze_info info;
++
++		if (size != sizeof(struct binder_freeze_info)) {
++			ret = -EINVAL;
++			goto err;
++		}
++		if (copy_from_user(&info, ubuf, sizeof(info))) {
++			ret = -EFAULT;
++			goto err;
++		}
++		ret = binder_ioctl_freeze(&info);
++		if (ret < 0)
++			goto err;
++		break;
++	}
++	case BINDER_GET_FROZEN_INFO: {
++		struct binder_frozen_status_info info;
++
++		if (size != sizeof(struct binder_frozen_status_info)) {
++			ret = -EINVAL;
++			goto err;
++		}
++		if (copy_from_user(&info, ubuf, sizeof(info))) {
++			ret = -EFAULT;
++			goto err;
++		}
++		ret = binder_ioctl_get_freezer_info(&info);
++		if (ret < 0)
++			goto err;
++		if (copy_to_user(ubuf, &info, sizeof(info))) {
++			ret = -EFAULT;
++			goto err;
++		}
++		break;
++	}
+ 	default:
+ 		ret = -EINVAL;
+ 		goto err;
+@@ -5353,6 +5562,7 @@ static int binder_open(struct inode *nodp, struct file *filp)
+ 	mutex_init(&proc->files_lock);
+ 	proc->cred = get_cred(filp->f_cred);
+ 	INIT_LIST_HEAD(&proc->todo);
++	init_waitqueue_head(&proc->freeze_wait);
+ 	if (binder_supported_policy(current->policy)) {
+ 		proc->default_priority.sched_policy = current->policy;
+ 		proc->default_priority.prio = current->normal_prio;
+@@ -6064,7 +6274,8 @@ static const char * const binder_return_strings[] = {
+ 	"BR_FINISHED",
+ 	"BR_DEAD_BINDER",
+ 	"BR_CLEAR_DEATH_NOTIFICATION_DONE",
+-	"BR_FAILED_REPLY"
++	"BR_FAILED_REPLY",
++	"BR_FROZEN_REPLY"
+ };
+ 
+ static const char * const binder_command_strings[] = {
+diff --git a/drivers/battery_v2/sec_battery.c b/drivers/battery_v2/sec_battery.c
+index 036635baf..5aac9b97d 100755
+--- a/drivers/battery_v2/sec_battery.c
++++ b/drivers/battery_v2/sec_battery.c
+@@ -6946,13 +6946,18 @@ static int sec_bat_get_property(struct power_supply *psy,
+ 		value.intval = SEC_BATTERY_CURRENT_MA;
+ 		psy_do_property(battery->pdata->fuelgauge_name, get,
+ 			POWER_SUPPLY_PROP_CURRENT_NOW, value);
+-		val->intval = value.intval;
++		/* power_supply class speaks uA, the fuel gauge speaks mA.
++		 * AOSP's healthd stores this into batteryCurrentMicroamps
++		 * without any scaling, so mA here means BatteryManager and
++		 * every charging app report a 1000x too small current.
++		 * (Samsung's stock health HAL compensated; AOSP's does not.) */
++		val->intval = value.intval * 1000;
+ 		break;
+ 	case POWER_SUPPLY_PROP_CURRENT_AVG:
+ 		value.intval = SEC_BATTERY_CURRENT_MA;
+ 		psy_do_property(battery->pdata->fuelgauge_name, get,
+ 			POWER_SUPPLY_PROP_CURRENT_AVG, value);
+-		val->intval = value.intval;
++		val->intval = value.intval * 1000;
+ 		break;
+ 	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
+ 	case POWER_SUPPLY_PROP_CHARGE_FULL:
+diff --git a/drivers/gpu/drm/msm/samsung/ss_dsi_panel_common.c b/drivers/gpu/drm/msm/samsung/ss_dsi_panel_common.c
+index e3c2794b1..a3b0f641b 100755
+--- a/drivers/gpu/drm/msm/samsung/ss_dsi_panel_common.c
++++ b/drivers/gpu/drm/msm/samsung/ss_dsi_panel_common.c
+@@ -3327,6 +3327,23 @@ static void ss_panel_parse_dt(struct samsung_display_driver_data *vdd)
+ 	LCD_ERR("alpm enable %s\n",
+ 		vdd->dtsi_data.panel_lpm_enable ? "enabled" : "disabled");
+ 
++	/*
++	 * beyond1q: AOD shows the lock-screen wallpaper (uwuAOSP "always-on
++	 * wallpaper"), which needs a panel LPM mode that still renders the full
++	 * colour image. The stock default (LPM_MODE_OFF, i.e. 2-bit self
++	 * refresh) turns the wallpaper into black with blown-out colour blobs
++	 * after a few seconds. HLPM at 2 nit renders it correctly and is the
++	 * dimmest usable mode, so make it the default instead of requiring a
++	 * manual write to /sys/class/lcd/panel/alpm.
++	 */
++	if (vdd->dtsi_data.panel_lpm_enable) {
++		vdd->panel_lpm.ver = LPM_VER0;
++		vdd->panel_lpm.origin_mode = HLPM_MODE_ON_2NIT;
++		vdd->panel_lpm.mode = HLPM_MODE_ON;
++		vdd->panel_lpm.lpm_bl_level = LPM_2NIT;
++		LCD_ERR("beyond1q: default LPM mode HLPM 2NIT\n");
++	}
++
+ 	/* Set HALL IC */
+ 	vdd->support_hall_ic  = of_property_read_bool(np, "samsung,mdss_dsi_hall_ic_enable");
+ 	LCD_ERR("hall_ic %s\n", vdd->support_hall_ic ? "enabled" : "disabled");
 diff --git a/drivers/net/wireless/broadcom/bcmdhd_101_16/Makefile b/drivers/net/wireless/broadcom/bcmdhd_101_16/Makefile
 index 0a7037596..2a6abb94c 100755
 --- a/drivers/net/wireless/broadcom/bcmdhd_101_16/Makefile
@@ -167,6 +562,870 @@ index 0c985430e..58f1adbd9 100755
  	}
  	pmk.key_len = htod16(len);
  	bcopy((const u8*)data, pmk.key, len);
+diff --git a/include/linux/cgroup-defs.h b/include/linux/cgroup-defs.h
+index 6a9ec3efc..c49f1e333 100755
+--- a/include/linux/cgroup-defs.h
++++ b/include/linux/cgroup-defs.h
+@@ -64,6 +64,12 @@ enum {
+ 	 * specified at mount time and thus is implemented here.
+ 	 */
+ 	CGRP_CPUSET_CLONE_CHILDREN,
++
++	/* Control group has to be frozen. */
++	CGRP_FREEZE,
++
++	/* Cgroup is frozen. */
++	CGRP_FROZEN,
+ };
+ 
+ /* cgroup_root->flags */
+@@ -259,10 +265,34 @@ struct css_set {
+ 	struct rcu_head rcu_head;
+ };
+ 
++/*
++ * cgroup v2 freezer state (backported from v5.2 kernel/cgroup/freezer.c).
++ * Without this the AOSP process freezer (CachedAppOptimizer) cannot work on
++ * this 4.14 kernel: it only looks for "cgroup.freeze" on the cgroup2 mount,
++ * and 4.14 shipped the v1 freezer only.
++ */
++struct cgroup_freezer_state {
++	/* Should the cgroup and its descendants be frozen. */
++	bool freeze;
++
++	/* Should the cgroup actually be frozen? */
++	int e_freeze;
++
++	/* Fields below are protected by css_set_lock */
++
++	/* Number of frozen descendant cgroups */
++	int nr_frozen_descendants;
++
++	/*
++	 * Number of tasks, which are counted as frozen:
++	 * frozen, SIGSTOPped, and PTRACEd.
++	 */
++	int nr_frozen_tasks;
++};
++
+ struct cgroup {
+ 	/* self css with NULL ->ss, points back to this cgroup */
+ 	struct cgroup_subsys_state self;
+-
+ 	unsigned long flags;		/* "unsigned long" so bitops work */
+ 
+ 	/*
+@@ -383,6 +413,9 @@ struct cgroup {
+ 	/* used to store eBPF programs */
+ 	struct cgroup_bpf bpf;
+ 
++	/* cgroup v2 freezer state */
++	struct cgroup_freezer_state freezer;
++
+ 	/* ids of the ancestors at each level including self */
+ 	int ancestor_ids[];
+ };
+diff --git a/include/linux/cgroup.h b/include/linux/cgroup.h
+index 6165756ea..87a63dac5 100755
+--- a/include/linux/cgroup.h
++++ b/include/linux/cgroup.h
+@@ -614,6 +614,33 @@ static inline struct cgroup_subsys_state *seq_css(struct seq_file *seq)
+ 	return of_css(seq->private);
+ }
+ 
++/* cgroup v2 freezer (backport from v5.2) */
++void cgroup_enter_frozen(void);
++void cgroup_leave_frozen(bool always_leave);
++void cgroup_update_frozen(struct cgroup *cgrp);
++void cgroup_freeze(struct cgroup *cgrp, bool freeze);
++void cgroup_freezer_migrate_task(struct task_struct *task, struct cgroup *src,
++				 struct cgroup *dst);
++
++static inline bool cgroup_task_freeze(struct task_struct *task)
++{
++	bool ret;
++
++	if (task->flags & PF_KTHREAD)
++		return false;
++
++	rcu_read_lock();
++	ret = test_bit(CGRP_FREEZE, &task_dfl_cgroup(task)->flags);
++	rcu_read_unlock();
++
++	return ret;
++}
++
++static inline bool cgroup_task_frozen(struct task_struct *task)
++{
++	return task->frozen;
++}
++
+ /*
+  * Name / path handling functions.  All are thin wrappers around the kernfs
+  * counterparts and can be called under any context.
+@@ -689,6 +716,17 @@ static inline void cgroup_exit(struct task_struct *p) {}
+ static inline void cgroup_release(struct task_struct *p) {}
+ static inline void cgroup_free(struct task_struct *p) {}
+ 
++static inline void cgroup_enter_frozen(void) { }
++static inline void cgroup_leave_frozen(bool always_leave) { }
++static inline bool cgroup_task_freeze(struct task_struct *task)
++{
++	return false;
++}
++static inline bool cgroup_task_frozen(struct task_struct *task)
++{
++	return false;
++}
++
+ static inline int cgroup_init_early(void) { return 0; }
+ static inline int cgroup_init(void) { return 0; }
+ static inline void cgroup_init_kthreadd(void) {}
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index 099132321..bacdf55e1 100755
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -896,6 +896,8 @@ struct task_struct {
+ #ifdef CONFIG_CGROUPS
+ 	/* disallow userland-initiated cgroup migration */
+ 	unsigned			no_cgroup_migration:1;
++	/* frozen by the cgroup v2 freezer (backport from v5.2) */
++	unsigned			frozen:1;
+ #endif
+ 
+ 	unsigned long			atomic_flags; /* Flags requiring atomic access. */
+diff --git a/include/linux/sched/jobctl.h b/include/linux/sched/jobctl.h
+index 98228bd48..fa067de9f 100755
+--- a/include/linux/sched/jobctl.h
++++ b/include/linux/sched/jobctl.h
+@@ -18,6 +18,7 @@ struct task_struct;
+ #define JOBCTL_TRAP_NOTIFY_BIT	20	/* trap for NOTIFY */
+ #define JOBCTL_TRAPPING_BIT	21	/* switching to TRACED */
+ #define JOBCTL_LISTENING_BIT	22	/* ptracer is listening for events */
++#define JOBCTL_TRAP_FREEZE_BIT	23	/* trap for cgroup freezer */
+ 
+ #define JOBCTL_STOP_DEQUEUED	(1UL << JOBCTL_STOP_DEQUEUED_BIT)
+ #define JOBCTL_STOP_PENDING	(1UL << JOBCTL_STOP_PENDING_BIT)
+@@ -26,6 +27,7 @@ struct task_struct;
+ #define JOBCTL_TRAP_NOTIFY	(1UL << JOBCTL_TRAP_NOTIFY_BIT)
+ #define JOBCTL_TRAPPING		(1UL << JOBCTL_TRAPPING_BIT)
+ #define JOBCTL_LISTENING	(1UL << JOBCTL_LISTENING_BIT)
++#define JOBCTL_TRAP_FREEZE	(1UL << JOBCTL_TRAP_FREEZE_BIT)
+ 
+ #define JOBCTL_TRAP_MASK	(JOBCTL_TRAP_STOP | JOBCTL_TRAP_NOTIFY)
+ #define JOBCTL_PENDING_MASK	(JOBCTL_STOP_PENDING | JOBCTL_TRAP_MASK)
+diff --git a/include/uapi/linux/android/binder.h b/include/uapi/linux/android/binder.h
+index 1764171b5..4c544a580 100755
+--- a/include/uapi/linux/android/binder.h
++++ b/include/uapi/linux/android/binder.h
+@@ -266,6 +266,30 @@ struct binder_node_info_for_ref {
+ 	__u32            reserved3;
+ };
+ 
++/*
++ * Process freezer (backported from upstream binder). libbinder's
++ * IPCThreadState::freeze()/getProcessFreezeInfo() issue these before and
++ * after parking a process in the cgroup freezer.
++ */
++struct binder_freeze_info {
++	__u32            pid;
++	__u32            enable;
++	__u32            timeout_ms;
++};
++
++struct binder_frozen_status_info {
++	__u32            pid;
++
++	/* process received sync transactions since last frozen
++	 * bit 0: received sync transaction after being frozen
++	 * bit 1: new pending sync transaction during freezing
++	 */
++	__u32            sync_recv;
++
++	/* process received async transactions since last frozen */
++	__u32            async_recv;
++};
++
+ #define BINDER_WRITE_READ		_IOWR('b', 1, struct binder_write_read)
+ #define BINDER_SET_IDLE_TIMEOUT		_IOW('b', 3, __s64)
+ #define BINDER_SET_MAX_THREADS		_IOW('b', 5, __u32)
+@@ -278,6 +302,8 @@ struct binder_node_info_for_ref {
+ #define BINDER_SET_CONTEXT_MGR_EXT	_IOW('b', 13, struct flat_binder_object)
+ #define BINDER_SET_SYSTEM_SERVER_PID		_IOW('b', 14, __u32)
+ #define BINDER_ENABLE_ONEWAY_SPAM_DETECTION	_IOW('b', 16, __u32)
++#define BINDER_FREEZE			_IOW('b', 14, struct binder_freeze_info)
++#define BINDER_GET_FROZEN_INFO		_IOWR('b', 15, struct binder_frozen_status_info)
+ 
+ /*
+  * NOTE: Two special error codes you should check for when calling
+@@ -462,6 +488,12 @@ enum binder_driver_return_protocol {
+ 	 * The the last transaction (either a bcTRANSACTION or
+ 	 * a bcATTEMPT_ACQUIRE) failed (e.g. out of memory).  No parameters.
+ 	 */
++
++	BR_FROZEN_REPLY = _IO('r', 18),
++	/*
++	 * The target process is frozen; the sync transaction was refused.
++	 * No parameters.
++	 */
+ };
+ 
+ enum binder_driver_command_protocol {
+diff --git a/kernel/bpf/lpm_trie.c b/kernel/bpf/lpm_trie.c
+index e87291889..995964e7b 100755
+--- a/kernel/bpf/lpm_trie.c
++++ b/kernel/bpf/lpm_trie.c
+@@ -392,10 +392,106 @@ out:
+ 	return ret;
+ }
+ 
+-static int trie_delete_elem(struct bpf_map *map, void *key)
++/* beyond1q: the stock Samsung 4.14 tree shipped trie_delete_elem() as a stub
++ * returning -ENOSYS. A16's BpfNetMaps clears the LPM_TRIE "local_net_access"
++ * map every time system_server starts; on a *restart* the map already has
++ * entries, so map.clear() -> deleteEntry() hits the stub, throws
++ * IllegalStateException("Failed to initialize local_net_access map"), and
++ * system_server crash-loops forever. Restored the upstream v4.16
++ * implementation (commit bb3ac2f-era, matching the trie_get_next_key backport
++ * below) so restart-time deletes work. */
++static int trie_delete_elem(struct bpf_map *map, void *_key)
+ {
+-	/* TODO */
+-	return -ENOSYS;
++	struct lpm_trie *trie = container_of(map, struct lpm_trie, map);
++	struct bpf_lpm_trie_key *key = _key;
++	struct lpm_trie_node __rcu **trim, **trim2;
++	struct lpm_trie_node *node, *parent;
++	unsigned long irq_flags;
++	unsigned int next_bit;
++	size_t matchlen = 0;
++	int ret = 0;
++
++	if (key->prefixlen > trie->max_prefixlen)
++		return -EINVAL;
++
++	raw_spin_lock_irqsave(&trie->lock, irq_flags);
++
++	/* Walk the tree looking for an exact key/length match and keeping
++	 * track of the path we traverse.  We will need to know the node
++	 * we wish to delete, and the slot that points to the node we want
++	 * to delete.  We may also need to know the nodes parent and the
++	 * slot that contains it.
++	 */
++	trim = &trie->root;
++	trim2 = trim;
++	parent = NULL;
++	while ((node = rcu_dereference_protected(
++		       *trim, lockdep_is_held(&trie->lock)))) {
++		matchlen = longest_prefix_match(trie, node, key);
++
++		if (node->prefixlen != matchlen ||
++		    node->prefixlen == key->prefixlen)
++			break;
++
++		parent = node;
++		trim2 = trim;
++		next_bit = extract_bit(key->data, node->prefixlen);
++		trim = &node->child[next_bit];
++	}
++
++	if (!node || node->prefixlen != key->prefixlen ||
++	    (node->flags & LPM_TREE_NODE_FLAG_IM)) {
++		ret = -ENOENT;
++		goto out;
++	}
++
++	trie->n_entries--;
++
++	/* If the node we are removing has two children, simply mark it
++	 * as intermediate and we are done.
++	 */
++	if (rcu_access_pointer(node->child[0]) &&
++	    rcu_access_pointer(node->child[1])) {
++		node->flags |= LPM_TREE_NODE_FLAG_IM;
++		goto out;
++	}
++
++	/* If the parent of the node we are about to delete is an intermediate
++	 * node, and the deleted node doesn't have any children, we can delete
++	 * the intermediate parent as well and promote its other child
++	 * up the tree.  Doing this maintains the invariant that all
++	 * intermediate nodes have exactly 2 children and that there are no
++	 * unnecessary intermediate nodes in the tree.
++	 */
++	if (parent && (parent->flags & LPM_TREE_NODE_FLAG_IM) &&
++	    !node->child[0] && !node->child[1]) {
++		if (node == rcu_access_pointer(parent->child[0]))
++			rcu_assign_pointer(
++				*trim2, rcu_access_pointer(parent->child[1]));
++		else
++			rcu_assign_pointer(
++				*trim2, rcu_access_pointer(parent->child[0]));
++		kfree_rcu(parent, rcu);
++		kfree_rcu(node, rcu);
++		goto out;
++	}
++
++	/* The node we are removing has either zero or one child. If there
++	 * is a child, move it into the removed node's slot then delete
++	 * the node.  Otherwise just clear the slot and delete the node.
++	 */
++	if (node->child[0])
++		rcu_assign_pointer(*trim, rcu_access_pointer(node->child[0]));
++	else if (node->child[1])
++		rcu_assign_pointer(*trim, rcu_access_pointer(node->child[1]));
++	else
++		RCU_INIT_POINTER(*trim, NULL);
++	kfree_rcu(node, rcu);
++
++out:
++	raw_spin_unlock_irqrestore(&trie->lock, irq_flags);
++
++	return ret;
+ }
+ 
+ #define LPM_DATA_SIZE_MAX	256
+diff --git a/kernel/cgroup/cgroup-internal.h b/kernel/cgroup/cgroup-internal.h
+index 7808b7905..7313ffe2c 100755
+--- a/kernel/cgroup/cgroup-internal.h
++++ b/kernel/cgroup/cgroup-internal.h
+@@ -217,6 +217,8 @@ int cgroup_show_path(struct seq_file *sf, struct kernfs_node *kf_node,
+ 		     struct kernfs_root *kf_root);
+ 
+ int cgroup_task_count(const struct cgroup *cgrp);
++/* cgroup v2 freezer helper: caller must hold css_set_lock */
++int __cgroup_task_count(const struct cgroup *cgrp);
+ 
+ /*
+  * namespace.c
+diff --git a/kernel/cgroup/cgroup.c b/kernel/cgroup/cgroup.c
+index 74b79208d..dd7729712 100755
+--- a/kernel/cgroup/cgroup.c
++++ b/kernel/cgroup/cgroup.c
+@@ -326,6 +326,26 @@ static bool cgroup_has_tasks(struct cgroup *cgrp)
+ 	return cgrp->nr_populated_csets;
+ }
+ 
++/**
++ * __cgroup_task_count - count the number of tasks in a cgroup.
++ * @cgrp: the cgroup in question
++ *
++ * The caller is responsible for taking the css_set_lock.
++ * Backported from v5.2 for the cgroup v2 freezer.
++ */
++int __cgroup_task_count(const struct cgroup *cgrp)
++{
++	int count = 0;
++	struct cgrp_cset_link *link;
++
++	lockdep_assert_held(&css_set_lock);
++
++	list_for_each_entry(link, &cgrp->cset_links, cset_link)
++		count += link->cset->nr_tasks;
++
++	return count;
++}
++
+ bool cgroup_is_threaded(struct cgroup *cgrp)
+ {
+ 	return cgrp->dom_cgrp != cgrp;
+@@ -2318,6 +2338,12 @@ static int cgroup_migrate_execute(struct cgroup_mgctx *mgctx)
+ 			get_css_set(to_cset);
+ 			to_cset->nr_tasks++;
+ 			css_set_move_task(task, from_cset, to_cset, true);
++			/*
++			 * If the source or destination cgroup is frozen,
++			 * the task might require a state change.
++			 */
++			cgroup_freezer_migrate_task(task, from_cset->dfl_cgrp,
++						    to_cset->dfl_cgrp);
+ 			put_css_set_locked(from_cset);
+ 			from_cset->nr_tasks--;
+ 		}
+@@ -3373,6 +3399,16 @@ static int cgroup_events_show(struct seq_file *seq, void *v)
+ {
+ 	seq_printf(seq, "populated %d\n",
+ 		   cgroup_is_populated(seq_css(seq)->cgroup));
++	/*
++	 * beyond1q: report the requested freeze state (CGRP_FREEZE) rather than
++	 * the fully-settled one (CGRP_FROZEN). Android writes cgroup.freeze and
++	 * then immediately reads cgroup.events to confirm; with the upstream
++	 * semantics a per-pid cgroup that still has a non-frozen thread reports
++	 * frozen 0 for a while, which makes the framework think the freeze did
++	 * not take. CGRP_FROZEN stays as the internal "everything settled" bit.
++	 */
++	seq_printf(seq, "frozen %d\n",
++		   test_bit(CGRP_FREEZE, &seq_css(seq)->cgroup->flags));
+ 	return 0;
+ }
+ 
+@@ -3388,6 +3424,45 @@ static int cgroup_stat_show(struct seq_file *seq, void *v)
+ 	return 0;
+ }
+ 
++/*
++ * cgroup v2 freezer control file (backport from v5.2).
++ * Android's CachedAppOptimizer writes 1/0 here through the "Frozen"/"Unfrozen"
++ * task profiles, which is what Process.setProcessFrozen() resolves to.
++ */
++static int cgroup_freeze_show(struct seq_file *seq, void *v)
++{
++	struct cgroup *cgrp = seq_css(seq)->cgroup;
++
++	seq_printf(seq, "%d\n", cgrp->freezer.freeze);
++
++	return 0;
++}
++
++static ssize_t cgroup_freeze_write(struct kernfs_open_file *of,
++				   char *buf, size_t nbytes, loff_t off)
++{
++	struct cgroup *cgrp;
++	ssize_t ret;
++	int freeze;
++
++	ret = kstrtoint(strstrip(buf), 0, &freeze);
++	if (ret)
++		return ret;
++
++	if (freeze < 0 || freeze > 1)
++		return -ERANGE;
++
++	cgrp = cgroup_kn_lock_live(of->kn, false);
++	if (!cgrp)
++		return -ENOENT;
++
++	cgroup_freeze(cgrp, freeze);
++
++	cgroup_kn_unlock(of->kn);
++
++	return nbytes;
++}
++
+ #ifdef CONFIG_PSI
+ static int cgroup_io_pressure_show(struct seq_file *seq, void *v)
+ {
+@@ -4651,6 +4726,12 @@ static struct cftype cgroup_base_files[] = {
+ 		.file_offset = offsetof(struct cgroup, events_file),
+ 		.seq_show = cgroup_events_show,
+ 	},
++	{
++		.name = "cgroup.freeze",
++		.flags = CFTYPE_NOT_ON_ROOT,
++		.seq_show = cgroup_freeze_show,
++		.write = cgroup_freeze_write,
++	},
+ 	{
+ 		.name = "cgroup.max.descendants",
+ 		.seq_show = cgroup_max_descendants_show,
+@@ -5010,6 +5091,27 @@ static struct cgroup *cgroup_create(struct cgroup *parent)
+ 	}
+ 	spin_unlock_irq(&css_set_lock);
+ 
++	/*
++	 * New cgroup inherits effective freeze counter, and
++	 * if the parent has to be frozen, the child has too.
++	 * (cgroup v2 freezer backport from v5.2)
++	 */
++	cgrp->freezer.e_freeze = parent->freezer.e_freeze;
++	if (cgrp->freezer.e_freeze) {
++		/*
++		 * Set the CGRP_FREEZE flag, so when a task is added
++		 * and migrate_task() is called, it will be frozen.
++		 */
++		set_bit(CGRP_FREEZE, &cgrp->flags);
++		cgrp->freezer.e_freeze = 1;
++
++		spin_lock_irq(&css_set_lock);
++		for (tcgrp = cgroup_parent(cgrp); tcgrp;
++		     tcgrp = cgroup_parent(tcgrp))
++			tcgrp->freezer.nr_frozen_descendants++;
++		spin_unlock_irq(&css_set_lock);
++	}
++
+ 	if (notify_on_release(parent))
+ 		set_bit(CGRP_NOTIFY_ON_RELEASE, &cgrp->flags);
+ 
+@@ -5300,6 +5402,13 @@ static int cgroup_destroy_locked(struct cgroup *cgrp)
+ 	for (tcgrp = cgroup_parent(cgrp); tcgrp; tcgrp = cgroup_parent(tcgrp)) {
+ 		tcgrp->nr_descendants--;
+ 		tcgrp->nr_dying_descendants++;
++		/*
++		 * If the dying cgroup is frozen, decrease frozen descendants
++		 * count of ancestors. (cgroup v2 freezer backport)
++		 */
++		if (test_bit(CGRP_FROZEN, &cgrp->flags) &&
++		    tcgrp->freezer.nr_frozen_descendants > 0)
++			tcgrp->freezer.nr_frozen_descendants--;
+ 	}
+ 	spin_unlock_irq(&css_set_lock);
+ 
+@@ -5757,6 +5866,20 @@ void cgroup_post_fork(struct task_struct *child)
+ 	do_each_subsys_mask(ss, i, have_fork_callback) {
+ 		ss->fork(child);
+ 	} while_each_subsys_mask();
++
++	/* Make the new task conform to the current state of its cgroup. */
++	if (cgroup_task_freeze(child)) {
++		/*
++		 * If the cgroup has to be frozen, the new task has too.
++		 * Let's set the JOBCTL_TRAP_FREEZE jobctl bit to get
++		 * the task into the frozen state.
++		 */
++		WARN_ON_ONCE(child->frozen);
++
++		spin_lock_irq(&child->sighand->siglock);
++		child->jobctl |= JOBCTL_TRAP_FREEZE;
++		spin_unlock_irq(&child->sighand->siglock);
++	}
+ }
+ 
+ /**
+@@ -5804,6 +5927,24 @@ void cgroup_exit(struct task_struct *tsk)
+ 	do_each_subsys_mask(ss, i, have_exit_callback) {
+ 		ss->exit(tsk);
+ 	} while_each_subsys_mask();
++
++	/*
++	 * The task is about to die, but it may still be counted as frozen in
++	 * its cgroup. Leave the frozen state so nr_frozen_tasks stays balanced
++	 * (cgroup v2 freezer backport).
++	 */
++	if (tsk->frozen) {
++		struct cgroup *cgrp;
++
++		spin_lock_irq(&css_set_lock);
++		cgrp = task_css_set(tsk)->dfl_cgrp;
++		cgrp->freezer.nr_frozen_tasks--;
++		WARN_ON_ONCE(cgrp->freezer.nr_frozen_tasks < 0);
++		cgroup_update_frozen(cgrp);
++		WARN_ON_ONCE(!tsk->frozen);
++		tsk->frozen = false;
++		spin_unlock_irq(&css_set_lock);
++	}
+ }
+ 
+ void cgroup_release(struct task_struct *task)
+diff --git a/kernel/cgroup/freezer.c b/kernel/cgroup/freezer.c
+index 911a554b9..94cd4c102 100755
+--- a/kernel/cgroup/freezer.c
++++ b/kernel/cgroup/freezer.c
+@@ -22,6 +22,9 @@
+ #include <linux/freezer.h>
+ #include <linux/seq_file.h>
+ #include <linux/mutex.h>
++#include <linux/sched/signal.h>
++
++#include "cgroup-internal.h"
+ 
+ /*
+  * A cgroup is freezing if any FREEZING flags are set.  FREEZING_SELF is
+@@ -517,3 +520,223 @@ struct cgroup_subsys freezer_cgrp_subsys = {
+ 	.cancel_attach  = freezer_cancel_attach,
+ #endif
+ };
++
++/*
++ * cgroup v2 freezer (backported from v5.2 kernel/cgroup/freezer.c).
++ *
++ * 4.14 only had the v1 freezer subsystem. Android's process freezer
++ * (CachedAppOptimizer / Process.setProcessFrozen) writes cgroup.freeze on the
++ * cgroup2 mount and reads cgroup.events, so the core needs this. The v1
++ * subsystem above is kept because Samsung's freecess depends on it.
++ *
++ * The v2 state lives in cgroup->freezer and task->frozen; a frozen task parks
++ * in do_freezer_trap() with JOBCTL_TRAP_FREEZE set.
++ */
++
++/* Propagate the cgroup frozen state upwards by the cgroup tree. */
++static void cgroup_propagate_frozen(struct cgroup *cgrp, bool frozen)
++{
++	int desc = 1;
++
++	while ((cgrp = cgroup_parent(cgrp))) {
++		if (frozen) {
++			cgrp->freezer.nr_frozen_descendants += desc;
++			if (!test_bit(CGRP_FROZEN, &cgrp->flags) &&
++			    test_bit(CGRP_FREEZE, &cgrp->flags) &&
++			    cgrp->freezer.nr_frozen_descendants ==
++			    cgrp->nr_descendants) {
++				set_bit(CGRP_FROZEN, &cgrp->flags);
++				cgroup_file_notify(&cgrp->events_file);
++				desc++;
++			}
++		} else {
++			cgrp->freezer.nr_frozen_descendants -= desc;
++			if (test_bit(CGRP_FROZEN, &cgrp->flags)) {
++				clear_bit(CGRP_FROZEN, &cgrp->flags);
++				cgroup_file_notify(&cgrp->events_file);
++				desc++;
++			}
++		}
++	}
++}
++
++/*
++ * Revisit the cgroup frozen state.
++ * Checks if the cgroup is really frozen and perform all state transitions.
++ */
++void cgroup_update_frozen(struct cgroup *cgrp)
++{
++	bool frozen;
++
++	lockdep_assert_held(&css_set_lock);
++
++	frozen = test_bit(CGRP_FREEZE, &cgrp->flags) &&
++		cgrp->freezer.nr_frozen_tasks == __cgroup_task_count(cgrp);
++
++	if (frozen) {
++		if (test_bit(CGRP_FROZEN, &cgrp->flags))
++			return;
++		set_bit(CGRP_FROZEN, &cgrp->flags);
++	} else {
++		if (!test_bit(CGRP_FROZEN, &cgrp->flags))
++			return;
++		clear_bit(CGRP_FROZEN, &cgrp->flags);
++	}
++	cgroup_file_notify(&cgrp->events_file);
++
++	cgroup_propagate_frozen(cgrp, frozen);
++}
++
++static void cgroup_inc_frozen_cnt(struct cgroup *cgrp)
++{
++	cgrp->freezer.nr_frozen_tasks++;
++}
++
++static void cgroup_dec_frozen_cnt(struct cgroup *cgrp)
++{
++	cgrp->freezer.nr_frozen_tasks--;
++	WARN_ON_ONCE(cgrp->freezer.nr_frozen_tasks < 0);
++}
++
++void cgroup_enter_frozen(void)
++{
++	struct cgroup *cgrp;
++
++	if (current->frozen)
++		return;
++
++	spin_lock_irq(&css_set_lock);
++	current->frozen = true;
++	cgrp = task_dfl_cgroup(current);
++	cgroup_inc_frozen_cnt(cgrp);
++	cgroup_update_frozen(cgrp);
++	spin_unlock_irq(&css_set_lock);
++}
++
++void cgroup_leave_frozen(bool always_leave)
++{
++	struct cgroup *cgrp;
++
++	spin_lock_irq(&css_set_lock);
++	cgrp = task_dfl_cgroup(current);
++	if (always_leave || !test_bit(CGRP_FREEZE, &cgrp->flags)) {
++		cgroup_dec_frozen_cnt(cgrp);
++		cgroup_update_frozen(cgrp);
++		WARN_ON_ONCE(!current->frozen);
++		current->frozen = false;
++	} else if (!(current->jobctl & JOBCTL_TRAP_FREEZE)) {
++		spin_lock(&current->sighand->siglock);
++		current->jobctl |= JOBCTL_TRAP_FREEZE;
++		set_thread_flag(TIF_SIGPENDING);
++		spin_unlock(&current->sighand->siglock);
++	}
++	spin_unlock_irq(&css_set_lock);
++}
++
++/*
++ * Freeze or unfreeze the task by setting or clearing the JOBCTL_TRAP_FREEZE
++ * jobctl bit.
++ */
++static void cgroup_freeze_task(struct task_struct *task, bool freeze)
++{
++	unsigned long flags;
++
++	if (!lock_task_sighand(task, &flags))
++		return;
++
++	if (freeze) {
++		task->jobctl |= JOBCTL_TRAP_FREEZE;
++		signal_wake_up(task, false);
++	} else {
++		task->jobctl &= ~JOBCTL_TRAP_FREEZE;
++		wake_up_process(task);
++	}
++
++	unlock_task_sighand(task, &flags);
++}
++
++static void cgroup_do_freeze(struct cgroup *cgrp, bool freeze)
++{
++	struct css_task_iter it;
++	struct task_struct *task;
++
++	lockdep_assert_held(&cgroup_mutex);
++
++	spin_lock_irq(&css_set_lock);
++	if (freeze)
++		set_bit(CGRP_FREEZE, &cgrp->flags);
++	else
++		clear_bit(CGRP_FREEZE, &cgrp->flags);
++	spin_unlock_irq(&css_set_lock);
++
++	css_task_iter_start(&cgrp->self, 0, &it);
++	while ((task = css_task_iter_next(&it))) {
++		/* Kernel threads are not supported for freezing. */
++		if (task->flags & PF_KTHREAD)
++			continue;
++		cgroup_freeze_task(task, freeze);
++	}
++	css_task_iter_end(&it);
++
++	spin_lock_irq(&css_set_lock);
++	if (cgrp->nr_descendants == cgrp->freezer.nr_frozen_descendants)
++		cgroup_update_frozen(cgrp);
++	spin_unlock_irq(&css_set_lock);
++}
++
++void cgroup_freezer_migrate_task(struct task_struct *task,
++				 struct cgroup *src, struct cgroup *dst)
++{
++	lockdep_assert_held(&css_set_lock);
++
++	if (task->flags & PF_KTHREAD)
++		return;
++
++	if (task->frozen) {
++		cgroup_inc_frozen_cnt(dst);
++		cgroup_dec_frozen_cnt(src);
++	}
++	cgroup_update_frozen(dst);
++	cgroup_update_frozen(src);
++
++	cgroup_freeze_task(task, test_bit(CGRP_FREEZE, &dst->flags));
++}
++
++void cgroup_freeze(struct cgroup *cgrp, bool freeze)
++{
++	struct cgroup_subsys_state *css;
++	struct cgroup *dsct;
++	bool applied = false;
++
++	lockdep_assert_held(&cgroup_mutex);
++
++	if (cgrp->freezer.freeze == freeze)
++		return;
++
++	cgrp->freezer.freeze = freeze;
++
++	css_for_each_descendant_pre(css, &cgrp->self) {
++		dsct = css->cgroup;
++
++		if (cgroup_is_dead(dsct))
++			continue;
++
++		if (freeze) {
++			dsct->freezer.e_freeze++;
++			if (dsct->freezer.e_freeze > 1)
++				continue;
++		} else {
++			dsct->freezer.e_freeze--;
++			if (dsct->freezer.e_freeze > 0)
++				continue;
++
++			WARN_ON_ONCE(dsct->freezer.e_freeze < 0);
++		}
++
++		cgroup_do_freeze(dsct, freeze);
++		applied = true;
++	}
++
++	if (!applied)
++		cgroup_file_notify(&cgrp->events_file);
++}
+diff --git a/kernel/signal.c b/kernel/signal.c
+index 9231b90a6..d0e89f9ab 100755
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -34,6 +34,7 @@
+ #include <linux/tracehook.h>
+ #include <linux/capability.h>
+ #include <linux/freezer.h>
++#include <linux/cgroup.h>
+ #include <linux/pid_namespace.h>
+ #include <linux/nsproxy.h>
+ #include <linux/user_namespace.h>
+@@ -2209,6 +2210,43 @@ static void do_jobctl_trap(void)
+ 	}
+ }
+ 
++/**
++ * do_freezer_trap - handle the freezer jobctl trap
++ *
++ * Puts the task into frozen state, if only the task is not about to quit.
++ * In this case it drops JOBCTL_TRAP_FREEZE.
++ *
++ * CONTEXT:
++ * Must be called with @current->sighand->siglock held,
++ * which is always released before returning.
++ */
++static void do_freezer_trap(void)
++	__releases(&current->sighand->siglock)
++{
++	/*
++	 * If there are other trap bits pending except JOBCTL_TRAP_FREEZE,
++	 * let's make another loop to give it a chance to be handled.
++	 * In any case, we'll return back.
++	 */
++	if ((current->jobctl & (JOBCTL_PENDING_MASK | JOBCTL_TRAP_FREEZE)) !=
++	     JOBCTL_TRAP_FREEZE) {
++		spin_unlock_irq(&current->sighand->siglock);
++		return;
++	}
++
++	/*
++	 * Now we're sure that there is no pending fatal signal and no
++	 * pending traps. Clear TIF_SIGPENDING to not get out of schedule()
++	 * immediately (if there is a non-fatal signal pending), and
++	 * put the task into sleep.
++	 */
++	__set_current_state(TASK_INTERRUPTIBLE);
++	clear_thread_flag(TIF_SIGPENDING);
++	spin_unlock_irq(&current->sighand->siglock);
++	cgroup_enter_frozen();
++	freezable_schedule();
++}
++
+ static int ptrace_signal(int signr, siginfo_t *info)
+ {
+ 	/*
+@@ -2330,9 +2368,23 @@ relock:
+ 		    do_signal_stop(0))
+ 			goto relock;
+ 
+-		if (unlikely(current->jobctl & JOBCTL_TRAP_MASK)) {
+-			do_jobctl_trap();
++		if (unlikely(current->jobctl & (JOBCTL_TRAP_MASK | JOBCTL_TRAP_FREEZE))) {
++			if (current->jobctl & JOBCTL_TRAP_MASK) {
++				do_jobctl_trap();
++				spin_unlock_irq(&sighand->siglock);
++			} else if (current->jobctl & JOBCTL_TRAP_FREEZE)
++				do_freezer_trap();
++
++			goto relock;
++		}
++
++		/*
++		 * If the task is leaving the frozen state, let's update
++		 * cgroup counters and reset the frozen bit.
++		 */
++		if (unlikely(cgroup_task_frozen(current))) {
+ 			spin_unlock_irq(&sighand->siglock);
++			cgroup_leave_frozen(false);
+ 			goto relock;
+ 		}
+ 
 diff --git a/security/selinux/Kconfig b/security/selinux/Kconfig
 index 8297e48a2..0405565dd 100755
 --- a/security/selinux/Kconfig
@@ -528,3 +1787,338 @@ index 5d6a28acc..d98d06440 100755
  #else
  			status->enforcing = enforcing_enabled(state);
  #endif
+diff --git a/drivers/gpu/drm/msm/samsung/ss_dsi_panel_sysfs.c b/drivers/gpu/drm/msm/samsung/ss_dsi_panel_sysfs.c
+index 315dfd476..608bc40eb 100755
+--- a/drivers/gpu/drm/msm/samsung/ss_dsi_panel_sysfs.c
++++ b/drivers/gpu/drm/msm/samsung/ss_dsi_panel_sysfs.c
+@@ -4192,6 +4192,29 @@ end:
+ 	return size;
+ }
+ 
++/* beyond1q: experimental DC dimming toggle (backed by SDE dim layer) */
++static ssize_t ss_dc_dim_show(struct device *dev,
++		struct device_attribute *attr, char *buf)
++{
++	return snprintf(buf, PAGE_SIZE, "%d\n",
++			sde_dc_dim_is_enabled() ? 1 : 0);
++}
++
++static ssize_t ss_dc_dim_store(struct device *dev,
++		struct device_attribute *attr, const char *buf, size_t size)
++{
++	if (sysfs_streq(buf, "1"))
++		sde_dc_dim_set_enabled(true);
++	else if (sysfs_streq(buf, "0"))
++		sde_dc_dim_set_enabled(false);
++	else
++		return -EINVAL;
++	return size;
++}
++
++static DEVICE_ATTR(dc_dim, S_IRUGO | S_IWUSR | S_IWGRP,
++		ss_dc_dim_show, ss_dc_dim_store);
++
+ static DEVICE_ATTR(lcd_type, S_IRUGO, ss_disp_lcdtype_show, NULL);
+ static DEVICE_ATTR(cell_id, S_IRUGO, ss_disp_cell_id_show, NULL);
+ static DEVICE_ATTR(octa_id, S_IRUGO, ss_disp_octa_id_show, NULL);
+@@ -4279,6 +4302,7 @@ static struct attribute *panel_sysfs_attributes[] = {
+ 	&dev_attr_manufacture_date.attr,
+ 	&dev_attr_manufacture_code.attr,
+ 	&dev_attr_power_reduce.attr,
++	&dev_attr_dc_dim.attr,
+ #if defined(CONFIG_SEC_FACTORY)
+ 	&dev_attr_enable_fd.attr,
+ #endif
+diff --git a/drivers/gpu/drm/msm/sde/sde_connector.c b/drivers/gpu/drm/msm/sde/sde_connector.c
+index 7c1241a91..152d8dd23 100755
+--- a/drivers/gpu/drm/msm/sde/sde_connector.c
++++ b/drivers/gpu/drm/msm/sde/sde_connector.c
+@@ -68,12 +68,62 @@ static const struct drm_prop_enum_list e_qsync_mode[] = {
+ 	{SDE_RM_QSYNC_ONE_SHOT_MODE,	"one_shot"},
+ };
+ 
++/* beyond1q: experimental software-assisted DC dimming (brightness floor +
++ * full-screen SDE hardware dim layer). Kept out of the low-brightness PWM
++ * region by raising the panel target and scaling pixels down digitally.
++ */
++bool sde_dc_dim_enabled;
++int sde_dc_dim_alpha;
++static int sde_dc_dim_floor_percent = 60;
++static int sde_dc_dim_last_brightness;
++static int sde_dc_dim_last_max = 50000;
++static struct drm_crtc *sde_dc_dim_crtc;
++static struct backlight_device *sde_dc_dim_bldev;
++
++static int sde_dc_dim_compute_alpha(int brightness, int max_level)
++{
++	int floor, alpha;
++
++	if (!sde_dc_dim_enabled || brightness <= 0 || max_level <= 0)
++		return 0;
++	floor = (int)(((long long)max_level * sde_dc_dim_floor_percent) / 100);
++	if (floor <= 0 || brightness >= floor)
++		return 0;
++	alpha = 255 - (int)(((long long)brightness * 255) / floor);
++	if (alpha < 0)
++		alpha = 0;
++	else if (alpha > 255)
++		alpha = 255;
++	return alpha;
++}
++
++bool sde_dc_dim_is_enabled(void)
++{
++	return sde_dc_dim_enabled;
++}
++
++void sde_dc_dim_set_enabled(bool enabled)
++{
++	if (sde_dc_dim_enabled == enabled)
++		return;
++	sde_dc_dim_enabled = enabled;
++	if (sde_dc_dim_bldev)
++		backlight_update_status(sde_dc_dim_bldev);
++	pr_info("sde_dc_dim: %s (last_brightness=%d max=%d alpha=%d)\n",
++			enabled ? "enabled" : "disabled",
++			sde_dc_dim_last_brightness, sde_dc_dim_last_max,
++			sde_dc_dim_alpha);
++}
++
+ static int sde_backlight_device_update_status(struct backlight_device *bd)
+ {
+ 	int brightness;
+ 	struct dsi_display *display;
+ 	struct sde_connector *c_conn;
+ 	int bl_lvl;
++	int ui_brightness;
++	int max_level;
++	bool panel_on = true;
+ 	struct drm_event event;
+ 	int rc = 0;
+ #if defined(CONFIG_DISPLAY_SAMSUNG) || defined(CONFIG_DISPLAY_SAMSUNG_LEGO)
+@@ -91,10 +141,12 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
+ 	display = (struct dsi_display *) c_conn->display;
+ 	if (brightness > display->panel->bl_config.bl_max_level)
+ 		brightness = display->panel->bl_config.bl_max_level;
++	max_level = display->panel->bl_config.brightness_max_level;
++	ui_brightness = brightness;
+ 
+ 	/* map UI brightness into driver backlight level with rounding */
+ 	bl_lvl = mult_frac(brightness, display->panel->bl_config.bl_max_level,
+-			display->panel->bl_config.brightness_max_level);
++			max_level);
+ 
+ 	if (!bl_lvl && brightness)
+ 		bl_lvl = 1;
+@@ -105,17 +157,42 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
+ 		SDE_ERROR("SKIP set_backlight at FB_BLANK_POWERDOWN state\n");
+ 		return -EINVAL;
+ 	}
++	panel_on = vdd && (vdd->panel_state == PANEL_PWR_ON);
+ #endif
+ 	if (!c_conn->allow_bl_update) {
+ 		c_conn->unset_bl_level = bl_lvl;
+ 		return 0;
+ 	}
+ 
++	sde_dc_dim_bldev = bd;
++	sde_dc_dim_last_brightness = brightness;
++	sde_dc_dim_last_max = max_level;
++	sde_dc_dim_crtc = c_conn->base.state ? c_conn->base.state->crtc : NULL;
++	sde_dc_dim_alpha = panel_on ?
++		sde_dc_dim_compute_alpha(brightness, max_level) : 0;
++	/*
++	 * The dim layer is only programmed from the normal atomic commit path
++	 * (sde_crtc_atomic_check), never by direct register writes from the
++	 * backlight notifier: at boot/panel transitions MDSS may be gated and
++	 * an immediate LM write triggers a bus SError. A brightness change is
++	 * followed by a frame commit from the brightness UI / display stack.
++	 */
++	if (panel_on && sde_dc_dim_enabled && brightness > 0) {
++		int floor = (int)(((long long)max_level *
++				sde_dc_dim_floor_percent) / 100);
++		if (floor > 0 && brightness < floor)
++			brightness = floor;
++	}
++	bl_lvl = mult_frac(brightness, display->panel->bl_config.bl_max_level,
++			max_level);
++	if (!bl_lvl && brightness)
++		bl_lvl = 1;
++
+ 	if (c_conn->ops.set_backlight) {
+ 		event.type = DRM_EVENT_SYS_BACKLIGHT;
+ 		event.length = sizeof(u32);
+ 		msm_mode_object_event_notify(&c_conn->base.base,
+-				c_conn->base.dev, &event, (u8 *)&brightness);
++				c_conn->base.dev, &event, (u8 *)&ui_brightness);
+ 		rc = c_conn->ops.set_backlight(&c_conn->base,
+ 				c_conn->display, bl_lvl);
+ 		c_conn->unset_bl_level = 0;
+diff --git a/drivers/gpu/drm/msm/sde/sde_connector.h b/drivers/gpu/drm/msm/sde/sde_connector.h
+index ea8cf3f21..4cb2b9cd1 100755
+--- a/drivers/gpu/drm/msm/sde/sde_connector.h
++++ b/drivers/gpu/drm/msm/sde/sde_connector.h
+@@ -908,4 +908,10 @@ int sde_connector_get_panel_vfp(struct drm_connector *connector,
+  */
+ int sde_connector_esd_status(struct drm_connector *connector);
+ 
++/* beyond1q: experimental kernel DC dimming */
++extern bool sde_dc_dim_enabled;
++extern int sde_dc_dim_alpha;
++bool sde_dc_dim_is_enabled(void);
++void sde_dc_dim_set_enabled(bool enabled);
++
+ #endif /* _SDE_CONNECTOR_H_ */
+diff --git a/drivers/gpu/drm/msm/sde/sde_crtc.c b/drivers/gpu/drm/msm/sde/sde_crtc.c
+index 1f0330785..a837049f1 100755
+--- a/drivers/gpu/drm/msm/sde/sde_crtc.c
++++ b/drivers/gpu/drm/msm/sde/sde_crtc.c
+@@ -5299,6 +5299,8 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
+ 	const struct drm_plane_state *pipe_staged[SSPP_MAX];
+ 	int left_zpos_cnt = 0, right_zpos_cnt = 0;
+ 	int inc_sde_stage = 0;
++	int dc_stage = 0, dc_i = 0, dc_s = 0;
++	u32 dc_used = 0;
+ 
+ 	struct drm_connector *conn;
+ 	struct drm_connector_list_iter conn_iter;
+@@ -5535,6 +5537,63 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
+ 		SDE_DEBUG("%s: zpos %d", sde_crtc->name, z_pos);
+ 	}
+ 
++	/*
++	 * beyond1q: experimental DC dimming. Reserve the highest free blend
++	 * stage for a full-screen black dim layer. It is only added to the
++	 * atomic state while brightness needs digital attenuation; the chosen
++	 * stage is cached on the CRTC so the backlight path can refresh its
++	 * alpha without issuing a new atomic commit.
++	 */
++	for (dc_i = 0; dc_i < cstate->num_dim_layers; ) {
++		if (cstate->dim_layer[dc_i].flags & SDE_DRM_DC_DIM_FLAG) {
++			if (dc_i + 1 < cstate->num_dim_layers)
++				memmove(&cstate->dim_layer[dc_i],
++					&cstate->dim_layer[dc_i + 1],
++					sizeof(cstate->dim_layer[0]) *
++					(cstate->num_dim_layers - dc_i - 1));
++			cstate->num_dim_layers--;
++			continue;
++		}
++		dc_s = cstate->dim_layer[dc_i].stage;
++		if (dc_s >= 0 && dc_s < 32)
++			dc_used |= 1U << dc_s;
++		dc_i++;
++	}
++	for (dc_i = 0; dc_i < cnt; dc_i++) {
++		dc_s = pstates[dc_i].sde_pstate->stage;
++		if (dc_s >= 0 && dc_s < 32)
++			dc_used |= 1U << dc_s;
++	}
++	dc_s = kms->catalog->max_mixer_blendstages;
++	if (dc_s > 31)
++		dc_s = 31;
++	if (dc_s >= SDE_STAGE_MAX)
++		dc_s = SDE_STAGE_MAX - 1;
++	for (; dc_s >= 1; dc_s--) {
++		if (!(dc_used & (1U << dc_s)))
++			break;
++	}
++	dc_stage = (dc_s >= 1) ? dc_s : 0;
++	sde_crtc->dc_dim_stage = dc_stage;
++	if (dc_stage && sde_dc_dim_enabled && sde_dc_dim_alpha > 0 &&
++			cstate->num_dim_layers < SDE_MAX_DIM_LAYERS) {
++		struct sde_hw_dim_layer *dl =
++			&cstate->dim_layer[cstate->num_dim_layers];
++
++		memset(dl, 0, sizeof(*dl));
++		dl->flags = SDE_DRM_DIM_LAYER_INCLUSIVE | SDE_DRM_DC_DIM_FLAG;
++		dl->stage = dc_stage;
++		dl->rect.x = 0;
++		dl->rect.y = 0;
++		dl->rect.w = mode->hdisplay;
++		dl->rect.h = mode->vdisplay;
++		dl->color_fill.color_0 = 0;
++		dl->color_fill.color_1 = 0;
++		dl->color_fill.color_2 = 0;
++		dl->color_fill.color_3 = sde_dc_dim_alpha & 0xFF;
++		cstate->num_dim_layers++;
++	}
++
+ 	for (i = 0; i < multirect_count; i++) {
+ 		if (sde_plane_validate_multirect_v2(&multirect_plane[i])) {
+ 			SDE_ERROR(
+@@ -5581,6 +5640,47 @@ end:
+ 	return rc;
+ }
+ 
++/* beyond1q: refresh the DC dimming dim layer live after a backlight update. */
++void sde_crtc_update_dc_dim(struct drm_crtc *crtc)
++{
++	struct sde_crtc *sde_crtc;
++	struct sde_crtc_state *cstate;
++	struct sde_hw_dim_layer dim;
++	int i;
++
++	if (!crtc || !crtc->state)
++		return;
++	sde_crtc = to_sde_crtc(crtc);
++	cstate = to_sde_crtc_state(crtc->state);
++	if (!cstate->base.active || !sde_crtc->dc_dim_stage ||
++			!sde_crtc->num_mixers)
++		return;
++
++	memset(&dim, 0, sizeof(dim));
++	dim.flags = SDE_DRM_DIM_LAYER_INCLUSIVE;
++	dim.stage = sde_crtc->dc_dim_stage;
++	dim.rect.x = 0;
++	dim.rect.y = 0;
++	dim.rect.w = cstate->base.adjusted_mode.hdisplay;
++	dim.rect.h = cstate->base.adjusted_mode.vdisplay;
++	dim.color_fill.color_0 = 0;
++	dim.color_fill.color_1 = 0;
++	dim.color_fill.color_2 = 0;
++	dim.color_fill.color_3 = sde_dc_dim_alpha & 0xFF;
++
++	mutex_lock(&sde_crtc->crtc_lock);
++	_sde_crtc_setup_dim_layer_cfg(crtc, sde_crtc, sde_crtc->mixers, &dim);
++	for (i = 0; i < sde_crtc->num_mixers; i++) {
++		if (!sde_kms_rect_is_null(&cstate->lm_roi[i]) &&
++				sde_crtc->mixers[i].hw_lm &&
++				sde_crtc->mixers[i].hw_lm->ops.setup_alpha_out)
++			sde_crtc->mixers[i].hw_lm->ops.setup_alpha_out(
++				sde_crtc->mixers[i].hw_lm,
++				sde_crtc->mixers[i].mixer_op_mode);
++	}
++	mutex_unlock(&sde_crtc->crtc_lock);
++}
++
+ /**
+  * sde_crtc_get_num_datapath - get the number of datapath active
+  *				of primary connector
+diff --git a/drivers/gpu/drm/msm/sde/sde_crtc.h b/drivers/gpu/drm/msm/sde/sde_crtc.h
+index 4676a1402..085f85c0b 100755
+--- a/drivers/gpu/drm/msm/sde/sde_crtc.h
++++ b/drivers/gpu/drm/msm/sde/sde_crtc.h
+@@ -29,6 +29,7 @@
+ #include "sde_hw_ds.h"
+ 
+ #define SDE_CRTC_NAME_SIZE	12
++#define SDE_DRM_DC_DIM_FLAG	0x10000000
+ 
+ /* define the maximum number of in-flight frame events */
+ /* Expand it to 2x for handling atleast 2 connectors safely */
+@@ -302,6 +303,7 @@ struct sde_crtc {
+ 	struct list_head rp_head;
+ 
+ 	u32 plane_mask_old;
++	int dc_dim_stage;
+ 
+ 	/* blob for histogram data */
+ 	struct drm_property_blob *hist_blob;
+@@ -859,4 +861,7 @@ int sde_crtc_calc_vpadding_param(struct drm_crtc_state *state,
+ int sde_crtc_get_num_datapath(struct drm_crtc *crtc,
+ 		struct drm_connector *connector);
+ 
++/* beyond1q: live DC-dimming dim layer update without a new atomic commit */
++void sde_crtc_update_dc_dim(struct drm_crtc *crtc);
++
+ #endif /* _SDE_CRTC_H_ */

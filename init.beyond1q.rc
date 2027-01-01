@@ -29,6 +29,11 @@ on early-fs
     mount tmpfs tmpfs /metadata mode=0771,uid=0,gid=1000
     restorecon_recursive /metadata
 
+# ---- experimental DC dimming sysfs permissions ----
+on init
+    chown system system /sys/class/lcd/panel/dc_dim
+    chmod 0664 /sys/class/lcd/panel/dc_dim
+
 # ---- 2. adb composition ----
 # v119: init.qcom.usb.rc only sets sys.usb.config inside its
 # "on charger && property:ro.debuggable=1" block. Its "on boot" block creates
@@ -66,14 +71,21 @@ on boot
     # this false the stack uses legacy LE_SET_SCAN_ENABLE, which the firmware
     # handles normally. bluetooth_config_prop is writable from vendor_init.
     setprop bluetooth.core.le.vendor_capabilities.enabled false
-    setprop persist.sys.usb.config adb
+    # Do not force USB debugging; mirror the persistent USB config (default mtp).
     setprop sys.usb.configfs 1
-    setprop sys.usb.config adb
-    # Stock Samsung camera: Util.enableMdnieCameraMode() skips the mDNIe
-    # content-mode call only when this property is "true". Without it the app
-    # looks up a "mDNIe" system service and NPEs in onResume, since AOSP has
-    # no SemMdnieManager service registered.
-    setprop sys.mdniecontrolservice.mscon true
+    setprop sys.usb.config ${persist.sys.usb.config:-mtp}
+
+# adbd must follow the USB debugging setting, not linger from a previous boot.
+# UsbDeviceManager.setAdbEnabled(false) clears persist.sys.usb.config and switches
+# the composition to a non-adb one (usually mtp); the stock rc files only stop
+# adbd for sys.usb.config=none, so stop it explicitly for the other non-adb
+# compositions. adb / mtp,adb / ptp,adb remain started by the stock rules.
+on property:sys.usb.config=mtp && property:sys.usb.configfs=1
+    stop adbd
+on property:sys.usb.config=ptp && property:sys.usb.configfs=1
+    stop adbd
+on property:sys.usb.config=charging && property:sys.usb.configfs=1
+    stop adbd
 
 # ---- 3. GPU firmware labels ----
 # firmware_mnt is a vfat mount and 4.14 has no context= support, so all
@@ -314,6 +326,14 @@ on early-init
     setprop persist.vendor.radio.atfwd.start true
     setprop persist.vendor.radio.enableadvancedscan true
     setprop persist.radio.silent-reset 2
+    # ImsMedia capture preset. The Samsung/QTI HAL returns all-zero PCM for
+    # AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION (4) while a userspace VoLTE call
+    # holds MODE_IN_CALL, so the uplink is silent; VOICE_RECOGNITION (3) gives
+    # real samples. A runtime `setprop persist.vendor.imsmedia.input_preset 3`
+    # did not survive reboot on this ROM, so seed it from vendor init every boot
+    # (the property is read by libimsmedia when ImsMediaAudioSource opens its
+    # AAudio stream).
+    setprop persist.vendor.imsmedia.input_preset 3
 
 # 2026-11-27: DSDS slot 1 (rild -c 2) comes up before the second modem stack
 # is ready. It receives RADIO_POWER and answers REGISTRATION_STATE, but the
@@ -348,3 +368,85 @@ on early-init
 # needs allow rules for sysfs_zram write + mkswap/swapon execution.
 on property:mmd.enabled_aconfig=*
     swapon_all
+
+# ---- 14. keep IMS traffic out of userspace TPROXY proxies ----
+# Surfing/Clash (installed under /data/adb by the user) puts a TPROXY jump in
+# the mangle OUTPUT chain. Its owner match is uid-agnostic, so it also
+# intercepts ImsStack's SIP REGISTER (uid 10171) and ImsMedia's RTP sockets
+# (uid 1001). The proxied REGISTER reaches the P-CSCF from the proxy's own
+# network path; the P-CSCF ACKs the TCP stream and closes it without a SIP
+# response -> REG_RESP_NETWORK_TIMEOUT -> voice OOS on both SIMs. Seeding a
+# RETURN rule for the IMS uids at the top of OUTPUT keeps them on their IMS
+# PDN. The helper loops because the proxy module rebuilds its rules on network
+# changes / toggles.
+service ims_proxy_bypass /vendor/bin/ims_proxy_bypass.sh
+    class main
+    user root
+    group root net_admin
+    seclabel u:r:vendor_legacy_service:s0
+    disabled
+
+on boot
+    start ims_proxy_bypass
+
+# ---- 15. Now Playing (闻曲知音) first-boot defaults ----
+# ASI's on-device NNFP recognizer resolves the index manifest from DeviceConfig
+# and checks the secure now_playing_enabled toggle. Seed both once on first
+# boot; the script only writes when the value is unset, so later ASI manifest
+# updates and user toggles are preserved.
+service nowplaying_defaults /system/bin/sh /vendor/bin/nowplaying_defaults.sh
+    class late_start
+    user root
+    group root system
+    seclabel u:r:vendor_legacy_service:s0
+    disabled
+    oneshot
+
+on property:sys.boot_completed=1
+    start nowplaying_defaults
+
+# ---- 15b. stock camera scratch dirs (/data/sec) ----
+# Stock Samsung camera keeps drafts and editor scratch data under /data/sec.
+# The app (uid 10052) cannot create the top-level directory itself on AOSP,
+# and it needs the camera app's MCS categories to match its own app_data_file
+# label (u:object_r:app_data_file:s0:c512,c768). Create it at boot so it
+# survives a factory reset. Existing directories keep their labels.
+# (This block used to live in romfix.rc, which build_detached.sh no longer
+# packages, so it never reached the device via a build.)
+on boot
+    mkdir /data/sec 0771 10052 10052
+    mkdir /data/sec/camera 0771 10052 10052
+    mkdir /data/sec/log 0771 10052 10052
+    mkdir /data/sec/photoeditor 0771 10052 10052
+    chown 10052 10052 /data/sec
+    chown 10052 10052 /data/sec/camera
+    chown 10052 10052 /data/sec/log
+    chown 10052 10052 /data/sec/photoeditor
+    exec - root root -- /system/bin/chcon u:object_r:app_data_file:s0:c512,c768 /data/sec
+    exec - root root -- /system/bin/chcon u:object_r:app_data_file:s0:c512,c768 /data/sec/camera
+    exec - root root -- /system/bin/chcon u:object_r:app_data_file:s0:c512,c768 /data/sec/log
+    exec - root root -- /system/bin/chcon u:object_r:app_data_file:s0:c512,c768 /data/sec/photoeditor
+
+# ---- 15c. stock camera motion-photo helper (AQUX apexserver) ----
+# 32-bit apexserver from the SM-G9730 A12 image; libs under /vendor/lib,
+# binary labelled vendor_legacy_service_exec in sepolicy/vendor/file_contexts.
+# Kept `disabled`: it is only needed when motion photo is enabled, and the
+# BufferForwarder OOM (see stock_camera/apex32/README.txt) is still open.
+service apexserver /vendor/bin/apexserver
+    class main
+    user system
+    group system graphics drmrpc media media_rw
+    seclabel u:r:vendor_legacy_service:s0
+    disabled
+
+# ---- 16. prime core floor for syscall-burst timing stability ----
+# DuckDetector's KernelSU timing comparator runs 10k faccessat samples and
+# then 10k fchownat samples back-to-back on the highest-capacity CPU. On this
+# device CPU7 idles at 825600 and schedutil only ramps it a scheduler tick
+# into the workload, so the second loop executes ~3x faster purely from the
+# frequency ramp -- a false positive (8273/10000, 9526/10000 observed).
+# Flooring CPU7 at 2419200 keeps the whole burst inside a 1.17x OPP window,
+# which is below the probe's +1-tick tolerance. romfix.rc is NOT packaged;
+# this file is the one that reaches /vendor/etc/init.
+on property:sys.boot_completed=1
+    write /sys/devices/system/cpu/cpu7/cpufreq/scaling_min_freq 2419200

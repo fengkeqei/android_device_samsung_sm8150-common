@@ -495,7 +495,13 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     telephony-ext
 
-PRODUCT_BOOT_JARS += \
+# Device makefiles are evaluated before AOSP's default_art_config.mk, so
+# appending to PRODUCT_BOOT_JARS here would place telephony-ext *before* the
+# ART APEX jars. derive_classpath at runtime always puts the ART module jars
+# first, so the prebuilt boot image would fail validation and zygote would
+# recompile it into memfds on every boot. PRODUCT_BOOT_JARS_EXTRA appends
+# after the common jars, matching the runtime BOOTCLASSPATH order.
+PRODUCT_BOOT_JARS_EXTRA += \
     telephony-ext
 
 # Trust HAL
@@ -678,6 +684,33 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     libprotobuf-cpp-full-3.9.1-vendorcompat
 
+# v130: real 32-bit SoundTrigger stack for Samsung's sound_trigger.primary
+# blob (replaces the AOSP fake STHAL that rejected recognition).
+PRODUCT_PACKAGES += \
+    android.hardware.soundtrigger@2.0 \
+    android.hardware.soundtrigger@2.0-core \
+    android.hardware.soundtrigger@2.0-impl \
+    android.hardware.soundtrigger@2.1 \
+    android.hardware.soundtrigger@2.2 \
+    android.hardware.soundtrigger@2.2-impl \
+    android.hardware.soundtrigger@2.0-service.sm8150 \
+    samsung_soundtrigger_primary \
+    samsung_vintf_soundtrigger
+
+# v130: Pixel Now Playing (闻曲知音) DSP music detector firmware. ASI loads
+# /system/etc/firmware/music_detector.{descriptor,sound_model}.
+PRODUCT_COPY_FILES += \
+    device/samsung/sm8150-common/firmware/music_detector.descriptor:$(TARGET_COPY_OUT_SYSTEM)/etc/firmware/music_detector.descriptor \
+    device/samsung/sm8150-common/firmware/music_detector.sound_model:$(TARGET_COPY_OUT_SYSTEM)/etc/firmware/music_detector.sound_model
+
+# v132: Now Playing (闻曲知音) on-device NNFP core index. ASI's NNFP v3 needs
+# the region xa / DB 4090 core shard at /product/etc/ambient/matcher_tah.leveldb
+# (the superpack "core" outside the superpack download dir; ASI deletes a copy
+# placed in files/superpacks). Software SoundTrigger 2.2 events drive the
+# 8 s PCM capture + local match without the DSP.
+PRODUCT_COPY_FILES += \
+    device/samsung/sm8150-common/firmware/ambient/matcher_tah.leveldb:$(TARGET_COPY_OUT_PRODUCT)/etc/ambient/matcher_tah.leveldb
+
 PRODUCT_PACKAGES += \
     android.hardware.power-service.system
 
@@ -711,6 +744,15 @@ PRODUCT_PACKAGES += \
     android.hidl.allocator@1.0 \
     libcamera_metadata \
     libprocessgroup
+
+# beyond1q: vendor Codec2 "default" store (IComponentStore/default). AOSP ships
+# this as an empty skeleton (enabled:false, stub StoreImpl); we point its
+# vendor.cpp at GetCodec2PlatformComponentStore() so the store serves Samsung's
+# c2.sec.* audio decoders. Runs in the mediacodec domain (labelled mediacodec_exec
+# in sepolicy/vendor/file_contexts), which already has hal_server_domain(hal_codec2)
+# so no extra sepolicy is needed to register the AIDL service.
+PRODUCT_PACKAGES += \
+    android.hardware.media.c2-default-service
 
 # v125: the rest of the /system/lib64 interface libraries that Samsung's
 # vendor HAL binaries (and their impl .so files) dlopen or link against.
@@ -821,7 +863,10 @@ PRODUCT_PACKAGES += \
 # ordering, KernelSU stage runner). Standard /vendor/etc/init fragment: init
 # parses every *.rc in that directory.
 PRODUCT_COPY_FILES += \
-    $(COMMON_PATH)/init.beyond1q.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.beyond1q.rc
+    $(COMMON_PATH)/init.beyond1q.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.beyond1q.rc \
+    $(COMMON_PATH)/ims_proxy_bypass.sh:$(TARGET_COPY_OUT_VENDOR)/bin/ims_proxy_bypass.sh \
+    $(COMMON_PATH)/ims_reset.sh:$(TARGET_COPY_OUT_VENDOR)/bin/ims_reset.sh \
+    $(COMMON_PATH)/nowplaying_defaults.sh:$(TARGET_COPY_OUT_VENDOR)/bin/nowplaying_defaults.sh
 
 # (storage_fix.sh removed: vold/MediaProvider natively mount emulated storage on this build)
 
@@ -971,6 +1016,7 @@ PRODUCT_PACKAGES += \
     libequalizersw \
     liberasersw \
     libextensioneffect \
+    libdolby_dap_aidl \
     libhapticgeneratorsw \
     libloudnessenhancersw \
     libnssw \
@@ -990,6 +1036,10 @@ PRODUCT_PACKAGES += \
 
 PRODUCT_COPY_FILES += \
     hardware/interfaces/audio/aidl/default/audio_effects_config.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_effects_config.xml
+
+# Avium beyond1q: Dolby UI ported from LunarisDolby (Material3 Compose).
+PRODUCT_PACKAGES += \
+    LunarisDolby
 
 # v128: AIDL radio compatibility service.
 #

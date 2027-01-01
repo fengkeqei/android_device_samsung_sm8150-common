@@ -98,11 +98,14 @@ cc_binary {
     srcs: ["soundtrigger_service.cpp"],
     shared_libs: [
         "android.hardware.soundtrigger@2.0",
+        "android.hardware.soundtrigger@2.0-core",
+        "android.hardware.soundtrigger@2.1",
+        "android.hardware.soundtrigger@2.2",
         "libhidlbase",
         "liblog",
         "libutils",
     ],
-    compile_multilib: "64",
+    compile_multilib: "32",
     // uwu: rc is installed by vendor_native_prebuilts.mk instead. This
     // module's init_rc install step was not part of the vendorimage dependency
     // graph, so the staging file went stale and was dropped from the image
@@ -112,6 +115,36 @@ cc_binary {
         "-Wall",
         "-Werror",
     ],
+}
+
+
+
+// v130: stock 32-bit SoundTrigger impl + primary blobs. The generated
+// vendor Android.bp does not package either; both are required by the 32-bit
+// HIDL service and the stock impl loads audio.primary.msmnile.so (32-bit).
+cc_prebuilt_library_shared {
+    name: "samsung_soundtrigger_primary",
+    stem: "sound_trigger.primary.msmnile",
+    owner: "samsung",
+    vendor: true,
+    relative_install_path: "hw",
+    target: {
+        android_arm: {
+            srcs: ["vendor_parity_files/lib/hw/sound_trigger.primary.msmnile.so"],
+        },
+    },
+    compile_multilib: "32",
+    strip: {
+        none: true,
+    },
+    check_elf_files: false,
+    soc_specific: true,
+}
+
+vintf_fragment {
+    name: "samsung_vintf_soundtrigger",
+    src: "soundtrigger_service.xml",
+    soc_specific: true,
 }
 
 // v124: libprocessgroup ABI shim for Samsung's composer@2.4 service.

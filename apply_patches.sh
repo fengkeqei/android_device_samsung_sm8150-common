@@ -44,6 +44,7 @@ PROJECTS=(
     hardware/qcom-caf/wlan
     hardware/qcom/sm8150/gps
     packages/apps/CarrierConfig
+    packages/apps/Settings
     packages/services/Telephony
     # packages/modules/ImsMedia: krazey fork (A17 media API, revision main =
     # cb1dd74). Local bring-up changes:

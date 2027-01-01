@@ -14,8 +14,37 @@ index 05f0406..69b91de 100644
    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
    <uses-permission android:name="android.permission.INTERNET"/>
    <uses-permission android:name="android.permission.CAMERA" />
+diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/AudioManager.cpp b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/AudioManager.cpp
+index 2f80d94..15350ad 100644
+--- a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/AudioManager.cpp
++++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/AudioManager.cpp
+@@ -75,9 +75,22 @@ ImsMediaResult AudioManager::openSession(int sessionId, int rtpFd, int rtcpFd, A
+         session->setSessionId(sessionId);
+         session->setLocalEndPoint(rtpFd, rtcpFd);
+ 
+-        if (session->startGraph(config) != RESULT_SUCCESS)
++        // beyond1q: ImsStack always sends an AudioConfig parcel for openSession,
++        // but when it has no initial config (the normal case; SDP/config arrives
++        // later via modifySession/addConfig) the parcel is empty and
++        // AudioConfig::readFromParcel leaves remoteAddress unset. Treat that as
++        // "no initial config". Only when a real remote config is present do we
++        // start the graph here; if that start fails, roll the half-built session
++        // back instead of keeping it (which could hold the AAudio source/mic
++        // open and make the next call time out in media init).
++        if (config != nullptr && !config->getRemoteAddress().empty())
+         {
+-            IMLOGI0("[openSession] startGraph failed");
++            ImsMediaResult result = session->startGraph(config);
++            if (result != RESULT_SUCCESS)
++            {
++                IMLOGI1("[openSession] startGraph failed[%d]", result);
++                return result;
++            }
+         }
+ 
+         mSessions.insert(std::make_pair(sessionId, std::move(session)));
 diff --git a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAudioSource.cpp b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAudioSource.cpp
-index a6cf536..a8b5dac 100644
+index a6cf536..b8a0f10 100644
 --- a/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAudioSource.cpp
 +++ b/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/audio/android/ImsMediaAudioSource.cpp
 @@ -15,6 +15,7 @@
@@ -42,7 +71,34 @@ index a6cf536..a8b5dac 100644
      mSamplingRate = DEFAULT_SAMPLING_RATE;
      mBufferSize = 0;
      mEvsBandwidth = kEvsBandwidthNone;
-@@ -313,16 +316,34 @@ void* ImsMediaAudioSource::run()
+@@ -208,6 +211,7 @@ void ImsMediaAudioSource::Stop()
+     if (!IsThreadStopped())
+     {
+         StopThread();
++        mDisconnectedAudioStream.store(nullptr);
+         mConditionExit.wait_timeout(AAUDIO_RECOVERY_STOP_TIMEOUT_MS);
+     }
+     JoinThread();
+@@ -272,8 +276,16 @@ void ImsMediaAudioSource::audioErrorCallback(
+ 
+     if (error == AAUDIO_ERROR_DISCONNECTED)
+     {
+-        reinterpret_cast<ImsMediaAudioSource*>(userData)
+-                ->mDisconnectedAudioStream.store(stream);
++        ImsMediaAudioSource* source = reinterpret_cast<ImsMediaAudioSource*>(userData);
++        // beyond1q: a disconnect reported while the source is being torn down
++        // must not enter restartAudioStream(); reopening during the call-end
++        // audio-mode transition could block the native AUDIO_REQUEST_EVENT
++        // thread inside AAudio open and delay closeSession past ImsStack's
++        // openSession wait for the next call.
++        if (!source->IsThreadStopped())
++        {
++            source->mDisconnectedAudioStream.store(stream);
++        }
+     }
+ }
+ 
+@@ -313,16 +325,34 @@ void* ImsMediaAudioSource::run()
          if (mAudioStream != nullptr &&
                  AAudioStream_getState(mAudioStream) == AAUDIO_STREAM_STATE_STARTED)
          {
@@ -81,7 +137,7 @@ index a6cf536..a8b5dac 100644
                      dequeueOutputBuffer();
                  }
                  else if (mCodecType == kAudioCodecEvs)
-@@ -393,7 +414,26 @@ void ImsMediaAudioSource::openAudioStream()
+@@ -393,7 +423,26 @@ void ImsMediaAudioSource::openAudioStream()
              return;
          }
  
@@ -109,7 +165,7 @@ index a6cf536..a8b5dac 100644
          AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_INPUT);
          AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
          AAudioStreamBuilder_setChannelCount(builder, 1);
-@@ -442,14 +482,25 @@ void ImsMediaAudioSource::openAudioStream()
+@@ -442,14 +491,25 @@ void ImsMediaAudioSource::openAudioStream()
          mBufferSize = 0;
          return;
      }
@@ -143,7 +199,32 @@ index a6cf536..a8b5dac 100644
  }
  
  void ImsMediaAudioSource::restartAudioStream(AAudioStream* disconnectedStream)
-@@ -630,7 +681,8 @@ void ImsMediaAudioSource::stopCodec()
+@@ -474,8 +534,24 @@ void ImsMediaAudioSource::restartAudioStream(AAudioStream* disconnectedStream)
+         ++attempt;
+         {
+             ImsMediaMutex::Autolock lock(mMutexUplink);
++            if (IsThreadStopped())
++            {
++                return;
++            }
+             openAudioStream();
+ 
++            if (IsThreadStopped())
++            {
++                if (mAudioStream != nullptr)
++                {
++                    AAudioStream_requestStop(mAudioStream);
++                    AAudioStream_close(mAudioStream);
++                    mAudioStream = nullptr;
++                }
++                IMLOGI0("[restartAudioStream] stopped during open, aborting recovery");
++                return;
++            }
++
+             if (mAudioStream != nullptr)
+             {
+                 aaudio_stream_state_t inputState = AAUDIO_STREAM_STATE_STARTING;
+@@ -630,7 +706,8 @@ void ImsMediaAudioSource::stopCodec()
      }
  }
  
@@ -153,7 +234,7 @@ index a6cf536..a8b5dac 100644
  {
      if (mCodec == nullptr)
      {
-@@ -648,8 +700,7 @@ void ImsMediaAudioSource::queueInputBuffer(int16_t* buffer, uint32_t size)
+@@ -648,8 +725,7 @@ void ImsMediaAudioSource::queueInputBuffer(int16_t* buffer, uint32_t size)
          {
              IMLOGE2("[queueInputBuffer] invalid input size[%u], capacity[%zu]", size,
                      bufferSize);
@@ -163,7 +244,7 @@ index a6cf536..a8b5dac 100644
              if (err != AMEDIA_OK)
              {
                  IMLOGE1("[queueInputBuffer] Unable to return input buffer - err[%d]", err);
-@@ -658,11 +709,11 @@ void ImsMediaAudioSource::queueInputBuffer(int16_t* buffer, uint32_t size)
+@@ -658,11 +734,11 @@ void ImsMediaAudioSource::queueInputBuffer(int16_t* buffer, uint32_t size)
          else
          {
              memcpy(inputBuffer, buffer, size);
@@ -179,7 +260,7 @@ index a6cf536..a8b5dac 100644
  
              if (err != AMEDIA_OK)
              {
-@@ -670,6 +721,11 @@ void ImsMediaAudioSource::queueInputBuffer(int16_t* buffer, uint32_t size)
+@@ -670,6 +746,11 @@ void ImsMediaAudioSource::queueInputBuffer(int16_t* buffer, uint32_t size)
              }
          }
      }
@@ -191,7 +272,7 @@ index a6cf536..a8b5dac 100644
  }
  
  void ImsMediaAudioSource::dequeueOutputBuffer()
-@@ -679,9 +735,10 @@ void ImsMediaAudioSource::dequeueOutputBuffer()
+@@ -679,9 +760,10 @@ void ImsMediaAudioSource::dequeueOutputBuffer()
  
      if (index >= 0)
      {

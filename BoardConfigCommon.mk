@@ -45,7 +45,7 @@ USE_XML_AUDIO_POLICY_CONF := 1
 # comes from AUDIOSERVER_MULTILIB. Leaving it unset produced only a 32-bit
 # impl, so the 64-bit service binary could not load it. "first" means
 # "prefer the primary arch", i.e. arm64 here.
-AUDIOSERVER_MULTILIB := first
+AUDIOSERVER_MULTILIB := 32
 
 # Bootloader
 TARGET_BOOTLOADER_BOARD_NAME := msmnile
@@ -138,7 +138,7 @@ BOARD_CACHEIMAGE_FILE_SYSTEM_TYPE := ext4
 # 2023-03-01 for both ro.build.version.security_patch and
 # ro.vendor.build.security_patch. Without VENDOR_SECURITY_PATCH the vendor
 # property is empty and Settings > About phone shows a blank patch level.
-VENDOR_SECURITY_PATCH := 2023-03-01
+VENDOR_SECURITY_PATCH := 2026-06-01
 
 # Platform
 BOARD_USES_QCOM_HARDWARE := true

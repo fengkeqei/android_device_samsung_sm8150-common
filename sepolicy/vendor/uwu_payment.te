@@ -1,0 +1,47 @@
+# Uwu beyond1q: Samsung payment TEE HALs.
+#
+# vendor.samsung.hardware.soter@3.0-service and ifaa@1.0-service register
+# their HIDL interfaces, but stock Samsung has no hwservice_contexts entries
+# for them and nothing declares those services. They therefore land on
+# default_android_hwservice, where AOSP neverallows any find/add. Label them
+# so system_app clients (SecSoterService, SoterSskdsSerivce and the
+# org.ifaa.aidl.manager service) can bind to them.
+
+type hal_samsung_soter_hwservice, hwservice_manager_type;
+type hal_samsung_ifaa_hwservice, hwservice_manager_type;
+type hal_samsung_skpm_hwservice, hwservice_manager_type;
+
+add_hwservice(vendor_legacy_service, hal_samsung_soter_hwservice)
+add_hwservice(vendor_legacy_service, hal_samsung_ifaa_hwservice)
+add_hwservice(vendor_legacy_service, hal_samsung_skpm_hwservice)
+
+# Payment system apps run as system_app (sharedUserId android.uid.system).
+hwbinder_use(system_app)
+allow system_app hal_samsung_soter_hwservice:hwservice_manager find;
+allow system_app hal_samsung_ifaa_hwservice:hwservice_manager find;
+allow system_app hal_samsung_skpm_hwservice:hwservice_manager find;
+binder_call(system_app, vendor_legacy_service)
+
+# Wapper reads /proc/sys/kernel/random/boot_id to decide whether the IFAA TA
+# was already opened this boot (avoid re-opening -> vendor libIfaaCa deadlock).
+allow system_app proc_random:file r_file_perms;
+
+# SKMSAgent (system_app) native libsec_skpm / libsem_jni reads and writes
+# /efs/sec_efs/skpm (libsec_skpm.so: skpm_sk.dat, supported_list) and the
+# legacy /efs/sec_efs/skms_* files. AOSP gives system_app no efs_file access.
+allow system_app efs_file:dir { search open read write getattr add_name remove_name create setattr };
+allow system_app efs_file:file { open read write getattr map create unlink rename setattr lock };
+allow system_app efs_file:lnk_file { read getattr };
+
+# TEE SFS: qseecomd (domain tee) persists TEE secure files (IFAA/Tiger TA
+# state, SKPM inject state, Soter ASK keys) under /efs/<sfs-dir>/.
+allow tee efs_file:dir { search open read write getattr add_name remove_name create };
+allow tee efs_file:file { open read write getattr map create unlink rename };
+allow tee efs_file:lnk_file { read getattr };
+
+# FIDO bridge hosted by our fingerprint AIDL HAL wrapper. The IFAA service
+# asks it for the enrolled template ID list (FINGERPRINT_REQUEST_PROCESS_FIDO).
+allow system_app hal_fingerprint_default:unix_stream_socket { connectto read write getattr getopt shutdown };
+allow system_app hal_fingerprint_default:fd use;
+allow hal_fingerprint_default system_app:unix_stream_socket { read write getattr getopt shutdown };
+allow hal_fingerprint_default system_app:fd use;

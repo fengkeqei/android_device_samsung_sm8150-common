@@ -1,0 +1,66 @@
+// beyond1q: source build of Samsung libexifa from the SM-G973U Android 12
+// Platform source release (vendor/samsung/frameworks/camerasolution/common/exif).
+cc_defaults {
+    name: "libexifa_camera_samsung_defaults",
+
+    srcs: [
+        "canon/exif-mnote-data-canon.c",
+        "canon/mnote-canon-tag.c",
+        "canon/mnote-canon-entry.c",
+        "pentax/mnote-pentax-tag.c",
+        "pentax/mnote-pentax-entry.c",
+        "pentax/exif-mnote-data-pentax.c",
+        "exif-loader.c",
+        "exif-byte-order.c",
+        "exif-content.c",
+        "exif-log.c",
+        "exif-mem.c",
+        "olympus/mnote-olympus-tag.c",
+        "olympus/mnote-olympus-entry.c",
+        "olympus/exif-mnote-data-olympus.c",
+        "exif-format.c",
+        "exif-utils.c",
+        "exif-entry.c",
+        "exif-ifd.c",
+        "exif-data.c",
+        "exif-tag.c",
+        "fuji/mnote-fuji-tag.c",
+        "fuji/mnote-fuji-entry.c",
+        "fuji/exif-mnote-data-fuji.c",
+        "exif-mnote-data.c",
+    ],
+
+    shared_libs: [
+        "liblog",
+    ],
+
+    include_dirs: [
+        "device/samsung/sm8150-common/camera_exif/libexifa/include",
+        "device/samsung/sm8150-common/camera_exif/libexifa/include/libexif",
+        "device/samsung/sm8150-common/camera_exif/libexifa/include/libexif/canon",
+        "device/samsung/sm8150-common/camera_exif/libexifa/include/libexif/fuji",
+        "device/samsung/sm8150-common/camera_exif/libexifa/include/libexif/olympus",
+        "device/samsung/sm8150-common/camera_exif/libexifa/include/libexif/pentax",
+    ],
+
+    cflags: [
+        "-Wno-enum-compare",
+    ],
+}
+
+cc_library_shared {
+    name: "libexifa.camera.samsung",
+    defaults: ["libexifa_camera_samsung_defaults"],
+    compile_multilib: "both",
+}
+
+// Stock 32-bit vendor libs (libjpegencoder_sw.unifunc) load the vendor copy by
+// soname at runtime, so keep a 32-bit vendor variant built from the same source.
+cc_library_shared {
+    name: "libexifa.camera.samsung.vendor",
+    defaults: ["libexifa_camera_samsung_defaults"],
+    stem: "libexifa.camera.samsung",
+    vendor: true,
+    soc_specific: true,
+    compile_multilib: "32",
+}

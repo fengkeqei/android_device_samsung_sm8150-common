@@ -1,17 +1,13 @@
 diff --git a/Android.bp b/Android.bp
-index 60c2908..83ec85f 100644
+index 60c2908..680f1cf 100644
 --- a/Android.bp
 +++ b/Android.bp
-@@ -15,6 +15,86 @@ cc_binary {
- 
-     vintf_fragments: ["power.xml"],
- 
-+    cflags: [
-+        "-Wall",
-+        "-Wextra",
-+        "-Werror",
-+        "-Wno-unused-parameter",
-+        "-Wno-unused-variable",
+@@ -21,6 +21,90 @@ cc_binary {
+         "-Werror",
+         "-Wno-unused-parameter",
+         "-Wno-unused-variable",
++        // beyond1q: sec_ts double-tap-to-wake command node (see Power.cpp).
++        "-DTAP_TO_WAKE_NODE=\"/sys/class/sec/tsp/cmd\"",
 +    ] + select(soong_config_variable("qtipower", "interaction_boost"), {
 +        true: ["-DINTERACTION_BOOST"],
 +        default: [],
@@ -86,9 +82,59 @@ index 60c2908..83ec85f 100644
 +    relative_install_path: "hw",
 +
 +
-     cflags: [
-         "-Wall",
-         "-Wextra",
++    cflags: [
++        "-Wall",
++        "-Wextra",
++        "-Werror",
++        "-Wno-unused-parameter",
++        "-Wno-unused-variable",
++        // beyond1q: sec_ts double-tap-to-wake command node (see Power.cpp).
++        "-DTAP_TO_WAKE_NODE=\"/sys/class/sec/tsp/cmd\"",
+     ] + select(soong_config_variable("qtipower", "interaction_boost"), {
+         true: ["-DINTERACTION_BOOST"],
+         default: [],
+diff --git a/Power.cpp b/Power.cpp
+index 0a46f4c..87c5de1 100644
+--- a/Power.cpp
++++ b/Power.cpp
+@@ -75,6 +75,17 @@ void setInteractive(bool interactive) {
+     set_interactive(interactive ? 1 : 0);
+ }
+ 
++// beyond1q: enable/disable the Samsung touchscreen input device together with
++// the display state. The sec_ts driver only enters its low-power gesture mode
++// (and arms its IRQ as a wakeup source via enable_irq_wake) from its input
++// close path, so double-tap-to-wake stops working once the SoC suspends unless
++// this node is written on every interactive transition. This mirrors what the
++// stock Samsung powerhint did through its "TouchscreenEnable" node.
++static void setTouchscreenEnabled(bool enabled) {
++    ::android::base::WriteStringToFile(enabled ? "1" : "0",
++            "/sys/class/sec/tsp/input/enabled", true);
++}
++
+ ndk::ScopedAStatus Power::setMode(Mode type, bool enabled) {
+     LOG(INFO) << "Power setMode: " << static_cast<int32_t>(type) << " to: " << enabled;
+ #ifdef MODE_EXT
+@@ -85,7 +96,10 @@ ndk::ScopedAStatus Power::setMode(Mode type, bool enabled) {
+     switch (type) {
+ #ifdef TAP_TO_WAKE_NODE
+         case Mode::DOUBLE_TAP_TO_WAKE:
+-            ::android::base::WriteStringToFile(enabled ? "1" : "0", TAP_TO_WAKE_NODE, true);
++            // beyond1q: the Samsung sec_ts touchscreen takes a command string
++            // on its sysfs node, not a raw 0/1 value.
++            ::android::base::WriteStringToFile(
++                    enabled ? "aot_enable,1" : "aot_enable,0", TAP_TO_WAKE_NODE, true);
+             break;
+ #else
+         case Mode::DOUBLE_TAP_TO_WAKE:
+@@ -109,6 +123,7 @@ ndk::ScopedAStatus Power::setMode(Mode type, bool enabled) {
+             break;
+         case Mode::INTERACTIVE:
+             setInteractive(enabled);
++            setTouchscreenEnabled(enabled);
+             break;
+         case Mode::SUSTAINED_PERFORMANCE:
+         case Mode::FIXED_PERFORMANCE:
 diff --git a/android.hardware.power-service-qti.rc b/android.hardware.power-service-qti.rc
 index 01f9e70..b321076 100644
 --- a/android.hardware.power-service-qti.rc

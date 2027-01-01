@@ -154,7 +154,6 @@ persist.vendor.radio.multisim.config=dsds
 # sets both names, which is the hint that stock expects them to agree.
 # Setting it here also keeps the value when the blob pushes factory.prop.
 ro.vendor.multisim.simslotcount=2
-ro.vendor.selinux_permissive=1
 
 # === A16 bring-up: HAL variant + renderengine + usb (verified on device) ===
 # ro.hardware is "qcom" (from androidboot.hardware), but the shipped modules are
@@ -167,7 +166,7 @@ ro.hardware.memtrack=msmnile
 # may not dlopen vendor libs); GL via libEGL.so + sphal works.
 debug.renderengine.backend=skiaglthreaded
 # adbd on boot (persist.sys.usb.config -> sys.usb.config=adb -> start adbd)
-persist.sys.usb.config=adb
+persist.sys.usb.config=mtp
 # ro.adb.secure=0 is set here rather than left to
 # inject_vendor_hidl_libs.sh's vendor build.prop patch.
 #
@@ -180,7 +179,7 @@ persist.sys.usb.config=adb
 # the device shows the boot animation with no adb and looks bricked. Setting it
 # here puts the value in system/build.prop, which is always built, so the
 # property survives regardless of whether the post-processing step ran.
-ro.adb.secure=0
+ro.adb.secure=1
 # Samsung A12 vendor build.prop value; surfaceflinger refuses to start without it
 # Uwu beyond1q: default density is 460 dpi (user preference); keep the init
 # value in sync so the first frames are already laid out correctly.

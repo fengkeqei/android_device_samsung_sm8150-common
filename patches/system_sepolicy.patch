@@ -391,7 +391,7 @@ index bc79eeb..6f130d6 100644
 +/system/bin/hw/android.hardware.vibrator-service.avium    u:object_r:avium_vibrator_exec:s0
 +/system/bin/hw/wpa_supplicant_avium    u:object_r:avium_supplicant_exec:s0
 diff --git a/private/hal_audio.te b/private/hal_audio.te
-index 237ffcd..fa50150 100644
+index 237ffcd..67d5104 100644
 --- a/private/hal_audio.te
 +++ b/private/hal_audio.te
 @@ -9,7 +9,6 @@ allow hal_audio ion_device:chr_file r_file_perms;
@@ -414,7 +414,7 @@ index 237ffcd..fa50150 100644
  
  ###
  ### neverallow rules
-@@ -44,3 +46,72 @@ neverallow { halserverdomain -hal_audio_server -hal_omx_server } audio_device:ch
+@@ -44,3 +46,90 @@ neverallow { halserverdomain -hal_audio_server -hal_omx_server } audio_device:ch
  get_prop(hal_audio, audio_config_prop)
  get_prop(hal_audio, bluetooth_a2dp_offload_prop)
  get_prop(hal_audio, bluetooth_audio_hal_prop)
@@ -481,6 +481,24 @@ index 237ffcd..fa50150 100644
 +# libpreprocessingaidl.so, ...) and needs the same mapping permission.
 +allow avium_audioeffect same_process_hal_file:file { getattr open read map execute };
 +allow avium_audioeffect same_process_hal_file:dir r_dir_perms;
++
++# Avium beyond1q: the effect service dlopens each effect .so from
++# /vendor/lib64/soundfx (relabelled same_process_hal_file above), but the
++# containing directories stay vendor_file:dir, so it also needs search there.
++#   avc: denied { search } ... path="/vendor/lib64/soundfx"
++#        scontext=u:r:avium_audioeffect:s0 tcontext=u:object_r:vendor_file:s0
++# Mirror avium_audio: dir traversal + read/map for any remaining vendor_file
++# dep (no execute: coredomain must not execute vendor_file).
++allow avium_audioeffect vendor_file:dir r_dir_perms;
++allow avium_audioeffect vendor_file:file { getattr open read map };
++
++# Avium beyond1q: the Dolby DAP engine reads a vendor default property (its
++# tuning / license switch). Without it the engine still processes audio but
++# spams:
++#   avc: denied { read } ... name="u:object_r:vendor_default_prop:s0"
++#        scontext=u:r:avium_audioeffect:s0 tclass=file
++allow avium_audioeffect vendor_default_prop:dir r_dir_perms;
++allow avium_audioeffect vendor_default_prop:file r_file_perms;
 +
 +# CS35L41 speaker protection reads its factory calibration blob.
 +#   avc: denied { open } path="/efs/cirrus/rdc_cal_r"
@@ -583,10 +601,10 @@ index 40829b6..40f5a41 100644
 +get_prop(avium_light, exported_system_prop)
 +set_prop(avium_light, exported_system_prop)
 diff --git a/private/hal_power.te b/private/hal_power.te
-index 1eb10a1..c244b5e 100644
+index 1eb10a1..3de9ef7 100644
 --- a/private/hal_power.te
 +++ b/private/hal_power.te
-@@ -10,3 +10,14 @@ binder_call(hal_power_client, servicemanager)
+@@ -10,3 +10,26 @@ binder_call(hal_power_client, servicemanager)
  
  # power HAL sets dex2oat performance tuning properties
  set_prop(hal_power_server, dalvik_dynamic_config_prop)
@@ -601,6 +619,18 @@ index 1eb10a1..c244b5e 100644
 +binder_use(avium_power)
 +get_prop(avium_power, exported_system_prop)
 +set_prop(avium_power, exported_system_prop)
++
++# beyond1q: double-tap-to-wake. PowerManagerService drives this through
++# nativeSetPowerMode(Mode.DOUBLE_TAP_TO_WAKE) -> IPower.setMode, and the HAL
++# turns it into "aot_enable,1/0" on /sys/class/sec/tsp/cmd (a Samsung sec_ts
++# node). The node is labeled by vendor policy as sysfs_touchscreen_writable,
++# a vendor-private type, so platform policy can only reach it through the
++# public sysfs_type attribute. Walking there also needs search on the plain
++# sysfs class dirs and on the sysfs_sec_touchscreen tsp directory.
++allow avium_power sysfs:dir r_dir_perms;
++allow avium_power sysfs:file w_file_perms;
++allow avium_power sysfs_type:dir r_dir_perms;
++allow avium_power sysfs_type:file w_file_perms;
 diff --git a/private/hal_telephony.te b/private/hal_telephony.te
 index c44f748..1726563 100644
 --- a/private/hal_telephony.te

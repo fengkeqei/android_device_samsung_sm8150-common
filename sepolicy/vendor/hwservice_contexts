@@ -1,0 +1,3 @@
+vendor.samsung.hardware.soter::ISehSoter      u:object_r:hal_samsung_soter_hwservice:s0
+vendor.samsung.hardware.ifaa::ISehIfaa        u:object_r:hal_samsung_ifaa_hwservice:s0
+vendor.samsung.hardware.security.skpm::ISehSkpm        u:object_r:hal_samsung_skpm_hwservice:s0
