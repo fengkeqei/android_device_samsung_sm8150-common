@@ -175,6 +175,9 @@ TARGET_RECOVERY_PIXEL_FORMAT := BGRA_8888
 TARGET_USERIMAGES_USE_EXT4 := true
 TARGET_USERIMAGES_USE_F2FS := true
 TARGET_USES_MKE2FS := true
+# beyond1q: /metadata is the OMR partition (20 MiB), used by vold for the
+# metadata-encryption key store (same substitution the exynos9825-r tree uses).
+BOARD_USES_METADATA_PARTITION := true
 
 # Releasetools
 TARGET_RELEASETOOLS_EXTENSIONS := $(COMMON_PATH)/releasetools
