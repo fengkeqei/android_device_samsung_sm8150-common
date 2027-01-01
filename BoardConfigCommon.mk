@@ -111,7 +111,6 @@ BOARD_KERNEL_CMDLINE := console=null androidboot.hardware=qcom androidboot.conso
 BOARD_BOOTIMAGE_PARTITION_SIZE := 67108864
 BOARD_DTBOIMG_PARTITION_SIZE := 10485760
 BOARD_RECOVERYIMAGE_PARTITION_SIZE := 82825216
-BOARD_VENDORIMAGE_PARTITION_SIZE := 1379926016
 
 # DTBO: the stock Samsung DTBO carries an fstab overlay that mounts the OMC
 # partition (sda27) over /product:
@@ -156,7 +155,7 @@ BOARD_SUPER_PARTITION_BLOCK_DEVICES := system
 BOARD_SUPER_PARTITION_SYSTEM_DEVICE_SIZE := 5510266880
 BOARD_SUPER_PARTITION_GROUPS := samsung_dynamic_partitions
 BOARD_SAMSUNG_DYNAMIC_PARTITIONS_SIZE := 5506072576
-BOARD_SAMSUNG_DYNAMIC_PARTITIONS_PARTITION_LIST := system
+BOARD_SAMSUNG_DYNAMIC_PARTITIONS_PARTITION_LIST := system vendor
 # No odm partition on this device: odm content lives in the vendor image, which
 # matches the /odm/* -> /vendor/odm/* symlinks in the system image.
 TARGET_COPY_OUT_ODM := vendor/odm
