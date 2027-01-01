@@ -1,2 +1,5 @@
 type diag_device, dev_type, mlstrustedobject;
 type latency_device, dev_type;
+
+# retrofit: physical system partition holds LP metadata as super
+typeattribute system_block_device super_block_device_type;
