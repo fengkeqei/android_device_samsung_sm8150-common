@@ -12,13 +12,14 @@
 # ended in "failed to start g1: -19". v114 packages it, so the gadget
 # setup is back to the stock code path and only the below is needed.
 
-# ---- 1. /metadata on tmpfs ----
-# /metadata is a 0771 empty directory on the read-only system partition,
-# so every "mkdir /metadata/*" from init.rc / vold.rc / apexd.rc fails
-# with EROFS. init.rc mounts tmpfs for /tmp, /mnt/vm and /data_mirror but
-# not for /metadata.
+# ---- 1. /metadata ----
+# /metadata is a real ext4 filesystem now (OMR / sda30, mounted in init's first
+# stage by fstab.qcom). Never mount a tmpfs on top of it: that shadowed the real
+# mount and made vold's metadata-encryption key live in RAM, so the second boot
+# could not decrypt /data (init_user0_failed -> prompt_and_wipe_data).
+# The mkdirs below are still needed for the trees this vendor rc expects; they
+# now land on the persistent OMR filesystem.
 on early-fs
-    mount tmpfs tmpfs /metadata mode=0771,uid=0,gid=1000
     mkdir /metadata/vold 0700 root root
     mkdir /metadata/password_slots 0771 root system
     mkdir /metadata/bootstat 0750 system log

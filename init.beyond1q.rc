@@ -3,8 +3,7 @@
 # ============================================================
 #
 # Standard /vendor/etc/init fragment. It only contains rules that cannot be
-# expressed by the stock vendor rc files: /metadata needs a tmpfs because this
-# device has no metadata partition, the stock USB rc never sets
+# expressed by the stock vendor rc files: the stock USB rc never sets
 # sys.usb.config on a normal boot, and the KernelSU userspace stages have to
 # be driven from init because this 4.14 kernel lacks the ksud syscall hooks.
 # HAL service ordering/label rules that used to live here are handled by the
@@ -20,13 +19,14 @@
 # ended in "failed to start g1: -19". v114 packages it, so the gadget
 # setup is back to the stock code path and only the below is needed.
 
-# ---- 1. /metadata on tmpfs ----
-# /metadata is a 0771 empty directory on the read-only system partition,
-# so every "mkdir /metadata/*" from init.rc / vold.rc / apexd.rc fails
-# with EROFS. init.rc mounts tmpfs for /tmp, /mnt/vm and /data_mirror but
-# not for /metadata.
+# ---- 1. /metadata ----
+# beyond1q now mounts /metadata from the OMR partition (sda30, ext4) in init's
+# first stage (fstab.qcom: /dev/block/by-name/omr ... first_stage_mount) so that
+# vold can keep the metadata-encryption key store in /metadata/vold. Do NOT
+# mount a tmpfs over it here: doing so shadows the ext4 mount, the key ends up
+# in RAM only, and the next boot cannot decrypt /data (init_user0_failed ->
+# prompt_and_wipe_data -> recovery).
 on early-fs
-    mount tmpfs tmpfs /metadata mode=0771,uid=0,gid=1000
     restorecon_recursive /metadata
 
 # ---- experimental DC dimming sysfs permissions ----

@@ -185,3 +185,7 @@ ro.adb.secure=1
 # value in sync so the first frames are already laid out correctly.
 ro.sf.lcd_density=460
 ro.sf.init.lcd_density=460
+# Recovery only: minui otherwise takes the panel's preferred (max) mode and on the
+# 1440x3040 S10 panel the fixed-size recovery font is unreadable. Ask for the
+# 1080x2280 mode instead (it is present in the panel's DRM mode list).
+ro.minui.display_mode=1080x2280
